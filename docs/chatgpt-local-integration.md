@@ -45,3 +45,17 @@ ChatGPT 任務可以貼入下列 JSON（並非自動遠端執行）：
 只接受 script、aspect、voice 三個欄位，不接受檔案路徑、命令或外部網址參數。素材由使用者在本機選取，最多 12 個、總計 150 MiB；本機任務獨立儲存於 production/jobs。輸入不會寫入 GitHub。瀏覽器版 ChatGPT 不具備 Windows 終端權限，仍需本機確認及啟動；終端型 Agent 可使用既有 CLI，不能宣稱網頁版已可直接控制 Windows。
 
 驗收需同時看到 Stage 2 PASS、試片可播放及桌面介面正常顯示。此階段尚未在使用者 Windows 實機執行。
+
+## 第三階段：MoneyPrinterTurbo PRO
+
+執行 scripts/install_windows_stage3.ps1，沿用已驗收的 Windows Python 3.11 環境、不重新安裝依賴。先執行自動驗收，成功後新增獨立 MoneyPrinterTurbo PRO.lnk 捷徑，綁定 127.0.0.1:8504。第二階段 8503 捷徑保留。
+
+新增功能：本機 Ollama 模型腳本生成（須先安裝 Ollama 及模型，不自動下載）；Pexels/Pixabay 免費素材搜尋（需自行申請免費 API Key，不儲存金鑰）；本機照片與影片；轉場、動態縮放及播放速度；三種台灣中文 Edge TTS 音色與語速；逐句/逐詞字幕、彈跳動畫與位置；自備合法授權音樂及音量；翔越文字品牌片頭；本機影片歷史、播放與檔案位置。未提供官方 LOGO，品牌模板以公司名稱與科技藍呈現。品牌圖卡與產品實拍內容需分開，不代表 AI 生成真實產品畫面。
+
+ChatGPT JSON 任務可保留舊版三欄位，也可加入白名單剪輯設定，例如：
+
+```json
+{"script":"建築防護，從專業設計開始。","aspect":"9:16","voice":true,"voice_type":"male","transition":"fade-in","motion":"zoom","subtitle_mode":"word_by_word","subtitle_animation":"pop_spring","brand":"sy","title":"防火捲門"}
+``
+
+匯入僅修改介面設定，不執行。素材、音樂及外部搜尋由使用者本機確認。禁止任意命令、檔案路徑、外部網址欄位；不開放公網服務。歷史及素材保存在本機 production/jobs，驗收位於 stage3-acceptance。驗收包含 UI 初始渲染、輸入負向測試、品牌圖卡與兩張合成圖片、男聲、轉場、動態字幕、原創測試音及 MP4 解碼。視覺轉場、字幕效果、旁白聽感、音樂混音須人工播放檢查。Ollama 與兩個素材供應商的真實 API 驗收另需現有模型/金鑰；未實測前不得標記通過。免費服務可能有額度、條款或可用性限制，不自動切換付費服務。
