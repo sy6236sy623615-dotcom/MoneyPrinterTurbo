@@ -45,18 +45,19 @@ with edit:
     files=st.file_uploader("本機照片／影片（最多 12 個，合計 150 MiB）",type=["jpg","jpeg","png","webp","mp4","mov","avi","mkv"],accept_multiple_files=True)
     with st.expander("免費影片素材搜尋（選用）"):
         provider=st.selectbox("素材網站",["Pexels","Pixabay"])
-        key=st.text_input("免費 API Key（僅本機工作階段）",type="password",key="stock_key")
+        key=st.text_input("免費 API Key（僅本機工作階段）",type="password",key="stock_key_"+provider)
+        st.markdown("[Pexels 免費金鑰](https://www.pexels.com/api/) · [Pixabay 免費金鑰](https://pixabay.com/api/docs/)")
         query=st.text_input("搜尋關鍵字",max_chars=100)
         st.caption("需要自行申請免費金鑰；使用前確認素材授權。搜尋詞會傳送到所選網站。")
         if st.button("搜尋素材"):
-            try: st.session_state["stock_rows"]=stock_search(provider,key,query)
+            try: st.session_state["stock_rows"]=stock_search(provider,key,query); st.session_state["stock_provider"]=provider
             except Exception as e: st.error(str(e));st.session_state["stock_rows"]=[]
-        rows=st.session_state.get("stock_rows",[])
+        rows=st.session_state.get("stock_rows",[]) if st.session_state.get("stock_provider")==provider else []
         selected=[]
         for i,row in enumerate(rows):
             st.write(f'{row["credit"]}｜{row["size"]}')
             if row.get("page"): st.write(row["page"])
-            if st.checkbox("納入此素材",key=f'stock_{i}_{row["id"]}'): selected.append(row)
+            if st.checkbox("納入此素材",key=f'stock_{provider}_{i}_{row["id"]}'): selected.append(row)
     left,right=st.columns(2)
     with left:
         st.subheader("剪輯與品牌")
@@ -68,19 +69,22 @@ with edit:
         st.slider("影片速度",0.5,2.0,key="clip_speed",step=0.1)
         st.selectbox("品牌片頭",CHOICES["brand"],key="brand",format_func=lambda x:{"none":"無","sy":"翔越｜科技防災美學"}[x])
         st.text_input("影片標題（最多30字）",key="title",max_chars=30)
+        st.checkbox("加入 2 秒翔越品牌片尾（需啟用品牌片頭）",key="brand_outro")
     with right:
         st.subheader("配音、字幕、音樂")
         st.checkbox("啟用免費 Edge TTS 中文配音與字幕",key="voice")
-        st.selectbox("音色",CHOICES["voice_type"],key="voice_type",format_func=lambda x:{"female":"曉臻女聲","female2":"曉雨女聲","male":"雲哲男聲"}[x])
+        st.selectbox("音色",CHOICES["voice_type"],key="voice_type",format_func=lambda x:{"female":"曉臻女聲","female2":"曉雨女聲","male":"雲哲男聲（台灣；先前測試失敗）","male_cn":"雲希男聲（中國普通話備選，待實測）"}[x])
         st.slider("語速",0.7,1.3,key="voice_rate",step=0.1)
         st.selectbox("字幕方式",CHOICES["subtitle_mode"],key="subtitle_mode",format_func=lambda x:{"sentence":"逐句","word_by_word":"逐詞"}[x])
         st.selectbox("字幕動畫",CHOICES["subtitle_animation"],key="subtitle_animation",format_func=lambda x:{"none":"無","pop_spring":"彈跳入場"}[x])
-        st.selectbox("字幕位置",CHOICES["subtitle_position"],key="subtitle_position",format_func=lambda x:{"top":"上方","center":"中央","bottom":"底部","two_thirds_bottom":"下方安全區"}[x])
+        st.selectbox("字幕位置",CHOICES["subtitle_position"],key="subtitle_position",format_func=lambda x:{"top":"上方","center":"中央","bottom":"底部","two_thirds_bottom":"約下方三分之一","safe_bottom":"下方安全區（80%）"}[x])
         st.slider("字幕字級",32,90,key="font_size")
         music=st.file_uploader("自行提供合法授權音樂（選用，25 MiB）",type=["mp3","wav","m4a","aac","flac","ogg"])
         st.slider("音樂音量",0.0,0.5,key="bgm_volume",step=0.05)
     if not st.session_state["voice"]:
         st.caption("未啟用配音時不產生自動字幕。")
+    with st.expander("匯出 ChatGPT 相容影片任務"):
+        st.code(json.dumps({**{k:st.session_state[k] for k in DEFAULTS},"script":script},ensure_ascii=False,indent=2),language="json")
     approved=st.checkbox("我已確認腳本、素材與音樂授權、外部服務使用及設定")
     if st.button("開始製作影片",type="primary",disabled=not approved):
         st.session_state.pop("video_path",None)
