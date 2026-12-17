@@ -14,7 +14,7 @@ st.set_page_config(page_title="MoneyPrinterTurbo PRO｜本機影片工作室",pa
 st.title("MoneyPrinterTurbo PRO")
 st.caption("繁體中文｜本機 AI 影片製作｜免費資源優先")
 st.info("素材和成品保存在本機。啟用 Edge TTS 或素材搜尋時會連接外部服務，請勿傳送機密文字。Ollama 必須已在本機安裝模型。")
-edit,archive=st.tabs(["影片製作","影片歷史"])
+edit,archive,diagnostics=st.tabs(["影片製作","影片歷史","串接驗收"])
 with edit:
     with st.expander("ChatGPT 任務匯入"):
         raw=st.text_area("貼上 JSON",placeholder='{"script":"影片旁白","aspect":"9:16","voice":false}')
@@ -121,3 +121,29 @@ with archive:
         st.code(str(video),language=None)
         if st.button("開啟歷史成品位置") and os.name=="nt": os.startfile(str(video.parent))
     else: st.info("尚無本機成品")
+
+with diagnostics:
+    from chatgpt_live_acceptance import verify_ollama,verify_stock,combined_test
+    st.subheader("免費服務實際驗收")
+    st.caption("使用非機密測試文案及公開素材。金鑰僅保留於目前本機工作階段，不寫入 GitHub 或驗收紀錄。")
+    if st.button("驗收 Ollama 本機腳本"):
+        try:
+            script_test=verify_ollama(); st.success("本機 AI 腳本生成成功"); st.write(script_test)
+        except Exception: st.error("Ollama 未通過，請確認本機模型與服務")
+    pk=st.text_input("Pexels 免費 API Key",type="password",key="verify_pexels")
+    bk=st.text_input("Pixabay 免費 API Key",type="password",key="verify_pixabay")
+    for provider,key in (("Pexels",pk),("Pixabay",bk)):
+        if st.button("驗收 "+provider,disabled=not key):
+            try:
+                _,report=verify_stock(provider,key)
+                st.success(provider+"：搜尋、下載及影片解碼通過");st.json(report)
+            except Exception: st.error(provider+" 未通過，請確認金鑰、免費額度、連線或下載來源")
+    agree=st.checkbox("我同意使用公開測試素材及免費 Edge TTS 進行完整影片驗收，並確認素材授權")
+    if st.button("完整驗收：AI 腳本＋兩個素材來源＋配音字幕＋品牌片尾",disabled=not (pk and bk and agree)):
+        try:
+            HISTORY.mkdir(parents=True,exist_ok=True)
+            with FileLock(str(HISTORY/".render.lock"),timeout=0):
+                with st.spinner("正在驗收實際服務及本機影片引擎"):
+                    result,reports=combined_test(pk,bk)
+            st.success("完整影片已生成"); st.json(reports); st.video(str(result)); st.code(str(result),language=None)
+        except Exception: st.error("完整驗收尚未通過，請先分別驗收各項服務並查看本機 live-acceptance 紀錄")
