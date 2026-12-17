@@ -1,5 +1,7 @@
 """Stage 3 acceptance: UI smoke, negative tests, and real local narrated render."""
 import json
+import asyncio
+import tempfile
 from io import BytesIO
 import math
 from pathlib import Path
@@ -12,8 +14,25 @@ from PIL import Image, ImageDraw
 from moviepy import VideoFileClip
 import numpy as np
 from streamlit.testing.v1 import AppTest
-from chatgpt_stage3_job import BASE, ROOT, parse_job, run_job, history, brand_card, cli_args
+from chatgpt_stage3_job import BASE, ROOT, parse_job, run_job, history, brand_card, cli_args, VOICES
 from chatgpt_stage3_sources import download_stock, draft_script
+
+async def probe_voice(voice):
+    import edge_tts
+    with tempfile.TemporaryDirectory(prefix="mpt-voice-") as directory:
+        target=Path(directory)/"voice.mp3"
+        try:
+            await asyncio.wait_for(edge_tts.Communicate("這是台灣中文語音測試。",voice).save(str(target)),timeout=35)
+            if not target.is_file() or target.stat().st_size==0:
+                raise RuntimeError("No audio")
+            from moviepy import AudioFileClip
+            with AudioFileClip(str(target)) as clip:
+                samples=clip.to_soundarray(fps=8000)
+                if not clip.duration or not samples.size or not np.isfinite(samples).all() or np.max(np.abs(samples))<.001:
+                    raise RuntimeError("Invalid audio")
+            return {"voice":voice,"status":"passed"}
+        except Exception as exc:
+            return {"voice":voice,"status":"failed","error":str(exc)}
 
 def main():
     for bad in ({"script":"test","command":"whoami"},{"script":"test","voice":"yes"},{"script":"test","voice_rate":2},{"script":"test","bgm_volume":True},{"script":"test","subtitle_animation":"bad"}):
@@ -31,7 +50,7 @@ def main():
     assert not ui.exception, str(ui.exception)
     print("PASS: task validation, source boundary checks, UI initial render",flush=True)
     q=parse_job(json.dumps(dict(script="建築防護，從專業設計開始。重視每一項細節，讓品質與安全同行。這是翔越本機影片工作室的功能示範。",
-                               title="建築防護",brand="sy",voice=True,voice_type="male",voice_rate=1.0,
+                               title="建築防護",brand="sy",voice=True,voice_type="female",voice_rate=1.0,
                                transition="fade-in",motion="zoom",clip_duration=4,subtitle_mode="word_by_word",
                                subtitle_animation="pop_spring",bgm_volume=.15),ensure_ascii=False))
     assert Image.open(BytesIO(brand_card(q)[1])).size==(1080,1920)
@@ -62,7 +81,10 @@ def main():
         record,video=history(outroot)[0]
         assert video==result.resolve() and record["music"] and record["settings"]["brand"]=="sy"
         print(json.dumps({"status":"passed","scope":"stage3 local render, history, UI initial render, validation","file":str(result),"seconds":clip.duration,"resolution":[clip.w,clip.h]},ensure_ascii=False),flush=True)
-    print("Review transition, motion, subtitles, narration and music mix manually. Live Ollama and stock providers require separate tests.",flush=True)
+    for voice in VOICES.values():
+        report=asyncio.run(probe_voice(voice))
+        print("VOICE_CHECK "+json.dumps(report,ensure_ascii=False),flush=True)
+    print("Review transition, motion, subtitles, narration and music mix manually. Each VOICE_CHECK is independent; failed voices are not verified. Live Ollama and stock providers require separate tests.",flush=True)
 
 if __name__=="__main__":
     main()
