@@ -1,4 +1,4 @@
-"""Stage 3 local studio: validated edit controls, offline brand cards, and job history."""
+"""Stage 4 local studio: validated edit controls, offline brand cards, and job history."""
 import json
 import math
 import os
@@ -103,8 +103,13 @@ def cli_args(q, paths, music=None):
 
 def run_job(q, assets, music=None, *, output_root=None, progress=None):
     started=time.monotonic()
+    last_fraction=0.0
+    last_phase=""
     def notify(phase, fraction=None, eta=None):
-        if progress: progress(phase,fraction,time.monotonic()-started,eta)
+        nonlocal last_fraction,last_phase
+        if fraction is not None and fraction>=last_fraction:
+            last_fraction,last_phase=fraction,phase
+        if progress: progress(last_phase or phase,last_fraction,time.monotonic()-started,eta)
     notify("檢查素材與設定",0.02)
     q=parse_job(json.dumps(q,ensure_ascii=False))
     if not 1<=len(assets)<=12 or sum(len(data) for _,data in assets)>MAX_BYTES:
