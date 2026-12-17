@@ -1,0 +1,60 @@
+# Install and test MoneyPrinterTurbo on Windows without paid services.
+# Run as the normal Windows user, not administrator.
+$ErrorActionPreference = 'Stop'
+$repo = 'https://github.com/sy6236sy623615-dotcom/MoneyPrinterTurbo.git'
+$branch = 'integration/chatgpt-free-local'
+$base = Join-Path $env:LOCALAPPDATA 'MPT-ChatGPT'
+$checkout = Join-Path $base 'source'
+$run = Join-Path $base ('acceptance-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+New-Item -ItemType Directory -Force -Path $run | Out-Null
+$log = Join-Path $run 'acceptance.log'
+function Invoke-Checked([string]$program, [string[]]$arguments) {
+    & $program @arguments
+    if ($LASTEXITCODE -ne 0) { throw "$program failed (exit $LASTEXITCODE)" }
+}
+function Refresh-Path {
+    $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
+}
+function Require-Tool([string]$name, [string]$package) {
+    if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
+        if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw "Install $name from its official source; winget unavailable." }
+        Invoke-Checked 'winget' @('install','--id',$package,'--exact','--source','winget','--accept-package-agreements','--accept-source-agreements')
+        Refresh-Path
+        if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { throw "$name not on PATH. Reopen PowerShell and rerun." }
+    }
+}
+$oldHome = $env:MPT_HOME
+$entered = $false
+Start-Transcript -Path $log | Out-Null
+try {
+    Require-Tool 'git' 'Git.Git'
+    Require-Tool 'uv' 'astral-sh.uv'
+    if (-not (Test-Path $checkout)) {
+        Invoke-Checked 'git' @('clone','--depth','1','--single-branch','--branch',$branch,$repo,$checkout)
+    }
+    Push-Location $checkout
+    $entered = $true
+    $origin = (& git remote get-url origin)
+    if ($LASTEXITCODE -ne 0 -or $origin -ne $repo) { throw 'Existing source directory is not the intended repository.' }
+    $current = (& git branch --show-current)
+    if ($LASTEXITCODE -ne 0 -or $current -ne $branch) { throw 'Wrong branch; existing checkout left unchanged.' }
+    $changes = (& git status --porcelain)
+    if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Existing checkout has changes; refusing to overwrite.' }
+    Invoke-Checked 'git' @('pull','--ff-only','origin',$branch)
+    Invoke-Checked 'git' @('rev-parse','HEAD')
+    $env:MPT_HOME = $run
+    Invoke-Checked 'uv' @('sync','--frozen','--python','3.11')
+    Write-Host 'TEST 1: silent local MP4'
+    Invoke-Checked 'uv' @('run','--frozen','--python','3.11','python','scripts/chatgpt_smoke_test.py')
+    Write-Host 'TEST 2: Edge TTS + subtitle + 1080p MP4'
+    Invoke-Checked 'uv' @('run','--frozen','--python','3.11','python','scripts/chatgpt_smoke_test.py','--voice')
+    Write-Host "PASS: automated tests. Review visual subtitles and narration manually. Files: $run"
+} catch {
+    Write-Host "FAILED: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Log: $log"
+    throw
+} finally {
+    if ($entered) { Pop-Location }
+    $env:MPT_HOME = $oldHome
+    Stop-Transcript | Out-Null
+}
