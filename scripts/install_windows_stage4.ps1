@@ -22,7 +22,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Git update failed.' }
     & $python -X utf8 -c "import streamlit, filelock, PIL, moviepy; print('PASS: installed dependencies')"
     if ($LASTEXITCODE -ne 0) { throw 'Dependency check failed.' }
-    & $python -X utf8 -m py_compile scripts/chatgpt_stage4_ai.py scripts/chatgpt_stage4_job.py scripts/chatgpt_stage4_cli.py scripts/chatgpt_stage4_voice.py scripts/chatgpt_stage4_ui.py scripts/chatgpt_stage4_acceptance.py
+    & $python -X utf8 -m py_compile scripts/chatgpt_stage4_ai.py scripts/chatgpt_stage4_job.py scripts/chatgpt_stage4_cli.py scripts/chatgpt_stage4_voice.py scripts/chatgpt_stage4_ui.py scripts/chatgpt_stage4_acceptance.py scripts/chatgpt_stage4_live.py
     if ($LASTEXITCODE -ne 0) { throw 'Stage 4 syntax check failed.' }
     & $python -X utf8 'scripts/chatgpt_stage4_acceptance.py'
     if ($LASTEXITCODE -ne 0) { throw 'Stage 4 baseline acceptance failed. Review transcript and render.log.' }
