@@ -1,6 +1,6 @@
-"""Run a real, silent MoneyPrinterTurbo render with synthetic local inputs.
+"""Run a MoneyPrinterTurbo render with synthetic local inputs.
 
-From repository root: uv run --frozen --python 3.11 python scripts/chatgpt_smoke_test.py
+Use the Windows installer or the dependency-only environment Python -X utf8.
 No paid providers, no third-party assets, no publishing. Exits nonzero on failure.
 """
 import argparse
@@ -30,10 +30,14 @@ def main():
         script = d / "script.txt"
         script.write_text("這是一段本機影片功能測試。", encoding="utf-8")
         subprocess.run([get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
-                        "-f", "lavfi", "-i", "testsrc2=size=320x480:rate=24",
-                        "-t", "5", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-f", "lavfi", "-i", "testsrc2=size=720x1280:rate=24",
+                        "-t", "12", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                         str(source)], check=True)
-        subprocess.run([sys.executable, str(ROOT / "scripts/chatgpt_local_video.py"),
+        with VideoFileClip(str(source)) as fixture:
+            if min(fixture.w, fixture.h) < 480 or fixture.duration < 5:
+                raise RuntimeError("Synthetic test input does not meet MPT material requirements")
+            print(f"Test input validated: {fixture.w}x{fixture.h}, {fixture.duration}s", flush=True)
+        subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "scripts/chatgpt_local_video.py"),
                         "--script-file", str(script), "--material", str(source),
                         *mode, "--check"], cwd=ROOT, check=True)
         subprocess.run([sys.executable, str(ROOT / "scripts/chatgpt_local_video.py"),
