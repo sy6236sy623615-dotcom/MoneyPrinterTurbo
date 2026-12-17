@@ -6,6 +6,7 @@ The script and assets stay on the machine. Edge TTS sends the narration to its
 online service; use --silent for no voice. No automatic posting or cloud upload.
 """
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -45,7 +46,10 @@ def main():
                "--voice-name", "no-voice" if a.silent else "zh-TW-HsiaoChenNeural",
                "--bgm-type", "none", "--stop-at", "video",
                "--no-subtitle-enabled" if a.silent else "--subtitle-enabled"]
-    return subprocess.run(command, cwd=ROOT, check=False).returncode
+    env = os.environ.copy()
+    env['PYTHONUTF8'] = '1'
+    env['PYTHONIOENCODING'] = 'utf-8'
+    return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
 
 if __name__ == "__main__":
     sys.exit(main())
