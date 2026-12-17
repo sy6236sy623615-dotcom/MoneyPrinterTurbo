@@ -24,9 +24,16 @@ function Require-Tool([string]$name, [string]$package) {
     }
 }
 $oldHome = $env:MPT_HOME
+$oldUtf8 = $env:PYTHONUTF8
+$oldIoEncoding = $env:PYTHONIOENCODING
 $entered = $false
 Start-Transcript -Path $log | Out-Null
 try {
+    # Python 3.11 reads .pth files with the locale encoding. On zh-TW Windows,
+    # UTF-8 paths in editable-install .pth files can fail under CP950.
+    $env:PYTHONUTF8 = '1'
+    $env:PYTHONIOENCODING = 'utf-8'
+    Write-Host 'Python UTF-8 mode enabled for this installation session.'
     Require-Tool 'git' 'Git.Git'
     Require-Tool 'uv' 'astral-sh.uv'
     if (-not (Test-Path $checkout)) {
@@ -44,6 +51,7 @@ try {
     Invoke-Checked 'git' @('rev-parse','HEAD')
     $env:MPT_HOME = $run
     Invoke-Checked 'uv' @('sync','--frozen','--python','3.11')
+    Invoke-Checked 'uv' @('run','--frozen','--python','3.11','python','-c','import sys; assert sys.flags.utf8_mode == 1; print(sys.version); print(sys.getfilesystemencoding())')
     Write-Host 'TEST 1: silent local MP4'
     Invoke-Checked 'uv' @('run','--frozen','--python','3.11','python','scripts/chatgpt_smoke_test.py')
     Write-Host 'TEST 2: Edge TTS + subtitle + 1080p MP4'
@@ -56,5 +64,7 @@ try {
 } finally {
     if ($entered) { Pop-Location }
     $env:MPT_HOME = $oldHome
+    $env:PYTHONUTF8 = $oldUtf8
+    $env:PYTHONIOENCODING = $oldIoEncoding
     Stop-Transcript | Out-Null
 }
