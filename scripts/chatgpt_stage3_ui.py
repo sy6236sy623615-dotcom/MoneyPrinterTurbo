@@ -1,0 +1,119 @@
+"""Traditional Chinese Stage 3 studio. Start on loopback only."""
+import json
+import os
+from pathlib import Path
+import sys
+import streamlit as st
+from filelock import FileLock, Timeout
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from chatgpt_stage3_job import DEFAULTS, CHOICES, HISTORY, MAX_BYTES, parse_job, run_job, history
+from chatgpt_stage3_sources import ollama_models,draft_script,stock_search,download_stock
+
+st.set_page_config(page_title="MoneyPrinterTurbo PRO｜本機影片工作室",page_icon="🎬",layout="wide")
+st.title("MoneyPrinterTurbo PRO")
+st.caption("繁體中文｜本機 AI 影片製作｜免費資源優先")
+st.info("素材和成品保存在本機。啟用 Edge TTS 或素材搜尋時會連接外部服務，請勿傳送機密文字。Ollama 必須已在本機安裝模型。")
+edit,archive=st.tabs(["影片製作","影片歷史"])
+with edit:
+    with st.expander("ChatGPT 任務匯入"):
+        raw=st.text_area("貼上 JSON",placeholder='{"script":"影片旁白","aspect":"9:16","voice":false}')
+        if st.button("匯入設定，不執行"):
+            try:
+                for k,v in parse_job(raw).items(): st.session_state[k]=v
+                st.success("已匯入，請確認素材與設定")
+            except (ValueError,TypeError) as e: st.error(str(e))
+    with st.expander("AI 腳本｜本機 Ollama"):
+        topic=st.text_input("影片主題",max_chars=400)
+        seconds=st.selectbox("預計秒數（文案估計）",[15,30,60])
+        if st.button("讀取本機模型"):
+            try: st.session_state["models"]=ollama_models()
+            except Exception: st.error("未連接 Ollama，請先在本機啟動並安裝免費模型；亦可使用 ChatGPT 文案。")
+        models=st.session_state.get("models",[])
+        if models:
+            model=st.selectbox("本機模型",models)
+            if st.button("生成腳本"):
+                try:
+                    with st.spinner("本機模型生成中"):
+                        st.session_state["script"]=draft_script(topic,model,seconds)
+                except Exception as e: st.error(str(e))
+        else: st.caption("未設定模型時可直接輸入或匯入 ChatGPT 文案，無須付費 API。")
+    for k,v in DEFAULTS.items():
+        if k not in st.session_state: st.session_state[k]=v
+    script=st.text_area("影片腳本",key="script",height=160,max_chars=2000)
+    st.subheader("素材")
+    files=st.file_uploader("本機照片／影片（最多 12 個，合計 150 MiB）",type=["jpg","jpeg","png","webp","mp4","mov","avi","mkv"],accept_multiple_files=True)
+    with st.expander("免費影片素材搜尋（選用）"):
+        provider=st.selectbox("素材網站",["Pexels","Pixabay"])
+        key=st.text_input("免費 API Key（僅本機工作階段）",type="password",key="stock_key")
+        query=st.text_input("搜尋關鍵字",max_chars=100)
+        st.caption("需要自行申請免費金鑰；使用前確認素材授權。搜尋詞會傳送到所選網站。")
+        if st.button("搜尋素材"):
+            try: st.session_state["stock_rows"]=stock_search(provider,key,query)
+            except Exception as e: st.error(str(e));st.session_state["stock_rows"]=[]
+        rows=st.session_state.get("stock_rows",[])
+        selected=[]
+        for i,row in enumerate(rows):
+            st.write(f'{row["credit"]}｜{row["size"]}')
+            if row.get("page"): st.write(row["page"])
+            if st.checkbox("納入此素材",key=f'stock_{i}_{row["id"]}'): selected.append(row)
+    left,right=st.columns(2)
+    with left:
+        st.subheader("剪輯與品牌")
+        st.selectbox("畫面比例",CHOICES["aspect"],key="aspect")
+        st.selectbox("轉場",CHOICES["transition"],key="transition",format_func=lambda x:{"none":"無","fade-in":"淡入","fade-out":"淡出","slide-in":"滑入","slide-out":"滑出","zoom-in":"縮放進入","zoom-out":"縮放離開"}[x])
+        st.selectbox("圖片運鏡",CHOICES["motion"],key="motion",format_func=lambda x:{"zoom":"動態縮放","static":"靜態"}[x])
+        st.selectbox("畫面適配",CHOICES["fit"],key="fit",format_func=lambda x:{"cover":"填滿裁切","contain":"完整保留"}[x])
+        st.slider("單素材最長秒數",2,15,key="clip_duration")
+        st.slider("影片速度",0.5,2.0,key="clip_speed",step=0.1)
+        st.selectbox("品牌片頭",CHOICES["brand"],key="brand",format_func=lambda x:{"none":"無","sy":"翔越｜科技防災美學"}[x])
+        st.text_input("影片標題（最多30字）",key="title",max_chars=30)
+    with right:
+        st.subheader("配音、字幕、音樂")
+        st.checkbox("啟用免費 Edge TTS 中文配音與字幕",key="voice")
+        st.selectbox("音色",CHOICES["voice_type"],key="voice_type",format_func=lambda x:{"female":"曉臻女聲","female2":"曉雨女聲","male":"雲哲男聲"}[x])
+        st.slider("語速",0.7,1.3,key="voice_rate",step=0.1)
+        st.selectbox("字幕方式",CHOICES["subtitle_mode"],key="subtitle_mode",format_func=lambda x:{"sentence":"逐句","word_by_word":"逐詞"}[x])
+        st.selectbox("字幕動畫",CHOICES["subtitle_animation"],key="subtitle_animation",format_func=lambda x:{"none":"無","pop_spring":"彈跳入場"}[x])
+        st.selectbox("字幕位置",CHOICES["subtitle_position"],key="subtitle_position",format_func=lambda x:{"top":"上方","center":"中央","bottom":"底部","two_thirds_bottom":"下方安全區"}[x])
+        st.slider("字幕字級",32,90,key="font_size")
+        music=st.file_uploader("自行提供合法授權音樂（選用，25 MiB）",type=["mp3","wav","m4a","aac","flac","ogg"])
+        st.slider("音樂音量",0.0,0.5,key="bgm_volume",step=0.05)
+    if not st.session_state["voice"]:
+        st.caption("未啟用配音時不產生自動字幕。")
+    approved=st.checkbox("我已確認腳本、素材與音樂授權、外部服務使用及設定")
+    if st.button("開始製作影片",type="primary",disabled=not approved):
+        st.session_state.pop("video_path",None)
+        try:
+            q=parse_job(json.dumps({**{k:st.session_state[k] for k in DEFAULTS},"script":script},ensure_ascii=False))
+            if len(files)+len(selected)>12 or not files and not selected:
+                raise ValueError("請選擇 1–12 個素材")
+            if sum(f.size for f in files)>MAX_BYTES or (music and music.size>25*1024*1024):
+                raise ValueError("素材或音樂超出容量限制")
+            HISTORY.mkdir(parents=True,exist_ok=True)
+            with FileLock(str(HISTORY/".render.lock"),timeout=0):
+                with st.spinner("本機處理中"):
+                    assets=[(f.name,f.getvalue()) for f in files]
+                    for row in selected:
+                        assets.append(download_stock(row,limit=min(45*1024*1024,MAX_BYTES-sum(len(x[1]) for x in assets))))
+                    result=run_job(q,assets,(music.name,music.getvalue()) if music else None)
+            st.session_state["video_path"]=str(result)
+            st.success("成品已輸出")
+        except Timeout: st.error("本機已有影片生成任務")
+        except Exception as e: st.error(str(e))
+    if st.session_state.get("video_path"):
+        result=Path(st.session_state["video_path"])
+        if result.is_file():
+            st.video(str(result))
+            st.code(str(result),language=None)
+            if st.button("開啟成品資料夾") and os.name=="nt": os.startfile(str(result.parent))
+with archive:
+    rows=history()
+    st.caption(f"本機已完成影片：{len(rows)} 部")
+    if rows:
+        i=st.selectbox("選擇成品",range(len(rows)),format_func=lambda i:f'{rows[i][0]["created"]}｜{rows[i][0]["title"]}')
+        meta,video=rows[i]
+        st.video(str(video))
+        st.code(str(video),language=None)
+        if st.button("開啟歷史成品位置") and os.name=="nt": os.startfile(str(video.parent))
+    else: st.info("尚無本機成品")
