@@ -29,3 +29,19 @@ Set-Location (Join-Path $base 'source')
 不要使用舊版 uv run 指令，避免重建有 CP950 問題的 editable 環境。此 fork 是公開專案，禁止提交公司資料、腳本、素材、config.toml、API 金鑰及成品。所有生成資料保存在本機 production/storage/tasks 下。
 
 不使用 Render、GitHub Actions，不修改其他專案。ChatGPT 的 GitHub 連線只能操作原始碼，不能直接啟動 Windows 或讀取本機日誌；須在 Windows 執行，並提供真實驗收紀錄。
+
+## 第二階段：繁體中文本機工作室
+
+執行 scripts/install_windows_stage2.ps1。此程式沿用第一階段的 Python 環境，不重裝依賴；更新既有分支、確認依賴、建立桌面 MoneyPrinterTurbo.lnk，並以兩張自行產生的圖卡完成實際 MP4、Edge TTS 和 SRT 驗收。結果在 %LOCALAPPDATA%/MPT-ChatGPT/stage2-acceptance，安裝紀錄為 stage2-*.log。
+
+桌面捷徑使用 Streamlit，僅綁定 127.0.0.1:8503、保留 XSRF 保護、關閉使用統計。無公網 API、無遠端命令執行、不自動對外傳輸素材。選擇素材、檢查文字、勾選確認後才執行。配音選項預設關閉，啟用時旁白文字會傳送 Edge TTS，請勿使用機密內容。
+
+ChatGPT 任務可以貼入下列 JSON（並非自動遠端執行）：
+
+```json
+{"script":"建築防護，從專業設計開始。","aspect":"9:16","voice":true}
+```
+
+只接受 script、aspect、voice 三個欄位，不接受檔案路徑、命令或外部網址參數。素材由使用者在本機選取，最多 12 個、總計 150 MiB；本機任務獨立儲存於 production/jobs。輸入不會寫入 GitHub。瀏覽器版 ChatGPT 不具備 Windows 終端權限，仍需本機確認及啟動；終端型 Agent 可使用既有 CLI，不能宣稱網頁版已可直接控制 Windows。
+
+驗收需同時看到 Stage 2 PASS、試片可播放及桌面介面正常顯示。此階段尚未在使用者 Windows 實機執行。
