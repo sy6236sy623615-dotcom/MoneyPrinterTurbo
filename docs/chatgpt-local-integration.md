@@ -1,0 +1,26 @@
+# ChatGPT / Codex 本機影片串接
+
+本分支保留官方核心程式不變，新增 `scripts/chatgpt_local_video.py`。
+用途：由具有本機終端權限的 AI Agent 產生 UTF-8 腳本，使用使用者自行提供且有權使用的素材，在本機生成影片。
+
+## 本機執行
+
+需安裝 uv，並使用 Python 3.11。從本分支的工作目錄執行：
+
+```powershell
+uv sync --frozen --python 3.11
+uv run --frozen python scripts/chatgpt_local_video.py --script-file "C:\Videos\script.txt" --material "C:\Videos\photo.jpg" --check
+uv run --frozen python scripts/chatgpt_local_video.py --script-file "C:\Videos\script.txt" --material "C:\Videos\photo.jpg"
+```
+
+可重複使用 --material 指定多個素材，--aspect 選擇 9:16、16:9 或 1:1。
+預設使用台灣中文 Edge TTS，需網路連線；--silent 停用配音及字幕。預設關閉背景音樂以避免版權問題。使用現成腳本與本機素材，無需付費文案模型或付費影片素材 API。
+首次執行 uv 可能下載 Python 和依賴；影片渲染使用本機資源。
+
+## 安全與驗收
+
+- 此 GitHub fork 為公開專案，不可提交公司照片、影片、腳本、金鑰、config.toml 或生成成品。
+- 不開放公共 API、不發布至社群、不啟動 GitHub Actions、不使用 Render。
+- --check 只驗證檔案、uv 與入口是否存在，不能證明影片生成成功。
+- 真正驗收：以非機密測試素材生成 MP4，確認畫面、配音、字幕、長度、非空檔案及播放正常。
+- ChatGPT 網頁的 GitHub 連線可操作原始碼，但不能直接啟動使用者電腦的終端；需要具備本機終端權限的 Codex 或其他 Agent。
