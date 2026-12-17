@@ -50,8 +50,8 @@ def main():
     assert not ui.exception, str(ui.exception)
     print("PASS: task validation, source boundary checks, UI initial render",flush=True)
     q=parse_job(json.dumps(dict(script="建築防護，從專業設計開始。重視每一項細節，讓品質與安全同行。這是翔越本機影片工作室的功能示範。",
-                               title="建築防護",brand="sy",voice=True,voice_type="female",voice_rate=1.0,
-                               transition="fade-in",motion="zoom",clip_duration=4,subtitle_mode="word_by_word",
+                               title="建築防護",brand="sy",brand_outro=True,voice=True,voice_type="female",voice_rate=1.0,
+                               transition="fade-in",motion="zoom",clip_duration=4,subtitle_mode="sentence",subtitle_position="safe_bottom",
                                subtitle_animation="pop_spring",bgm_volume=.15),ensure_ascii=False))
     assert Image.open(BytesIO(brand_card(q)[1])).size==(1080,1920)
     assets=[]
@@ -74,13 +74,22 @@ def main():
     with VideoFileClip(str(result)) as clip:
         assert (clip.w,clip.h)==(1080,1920) and clip.duration>0
         assert clip.get_frame(0).size and clip.get_frame(max(0,clip.duration-.2)).size
+        expected=np.array(Image.open(BytesIO(brand_card(q,outro=True)[1])).convert("RGB"),dtype=np.int16)
+        actual=clip.get_frame(max(0,clip.duration-.3)).astype(np.int16)
+        assert np.mean(np.abs(expected-actual))<15, "Brand outro frame not found"
         assert clip.audio is not None
         samples=clip.audio.to_soundarray(fps=8000)
         assert np.isfinite(samples).all() and np.max(np.abs(samples))>=.001
         assert "-->" in (result.parent/"subtitle.srt").read_text(encoding="utf-8-sig")
         record,video=history(outroot)[0]
-        assert video==result.resolve() and record["music"] and record["settings"]["brand"]=="sy"
+        assert video==result.resolve() and record["music"] and record["settings"]["brand"]=="sy" and record["settings"]["brand_outro"]
         print(json.dumps({"status":"passed","scope":"stage3 local render, history, UI initial render, validation","file":str(result),"seconds":clip.duration,"resolution":[clip.w,clip.h]},ensure_ascii=False),flush=True)
+    try:
+        import edge_tts
+        catalog=asyncio.run(asyncio.wait_for(edge_tts.list_voices(),timeout=25))
+        print("VOICE_CATALOG "+json.dumps([v.get("ShortName") for v in catalog if v.get("Locale")=="zh-TW" and v.get("Gender")=="Male"]),flush=True)
+    except Exception as exc:
+        print("VOICE_CATALOG unavailable: "+str(exc),flush=True)
     for voice in VOICES.values():
         report=asyncio.run(probe_voice(voice))
         print("VOICE_CHECK "+json.dumps(report,ensure_ascii=False),flush=True)
