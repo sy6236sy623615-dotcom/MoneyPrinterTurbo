@@ -71,7 +71,7 @@ def brand_card(q, outro=False):
     lines=[title[i:i+10] for i in range(0,len(title),10)]
     for i,line in enumerate(lines):
         d.text((w/2,h*.43+(i-(len(lines)-1)/2)*s*.10),line,font=font(.075),anchor="mm",fill="#FFFFFF")
-    d.text((w/2,h*.78),"科技防災美學",font=font(.05),anchor="mm",fill="#79CDEB")
+    d.text((w/2,h*.64),"科技防災美學",font=font(.05),anchor="mm",fill="#79CDEB")
     b=BytesIO();im.save(b,format="PNG")
     return ("outro.png" if outro else "brand.png",b.getvalue())
 
