@@ -8,7 +8,6 @@ online service; use --silent for no voice. No automatic posting or cloud upload.
 import argparse
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
@@ -30,15 +29,14 @@ def main():
     paths = [x.resolve() for x in a.material]
     if any(not x.is_file() or "," in str(x) for x in paths):
         p.error("Each material must be an existing file with no comma in its path")
-    uv = shutil.which("uv")
-    if not uv:
-        p.error("uv not installed or not on PATH")
+    if sys.prefix == sys.base_prefix:
+        p.error("Run using the installed MoneyPrinterTurbo virtual environment")
     if not (ROOT / "cli.py").is_file():
         p.error("MoneyPrinterTurbo cli.py not found")
     if a.check:
         print("Input checks passed; video generation has not been run.")
         return 0
-    command = [uv, "run", "--frozen", "--python", "3.11", "python", "cli.py",
+    command = [sys.executable, "-X", "utf8", "cli.py",
                "--video-script", script, "--video-source", "local",
                "--video-materials", ",".join(str(x) for x in paths),
                "--video-aspect", a.aspect, "--video-count", "1",
