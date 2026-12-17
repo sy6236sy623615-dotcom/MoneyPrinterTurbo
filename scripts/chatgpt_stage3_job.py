@@ -12,17 +12,17 @@ from io import BytesIO
 from chatgpt_local_job import BASE, ROOT, EXTS, MAX_BYTES
 
 HISTORY = BASE / "production" / "jobs"
-VOICES = {"female":"zh-TW-HsiaoChenNeural", "female2":"zh-TW-HsiaoYuNeural", "male":"zh-TW-YunJheNeural"}
+VOICES = {"female":"zh-TW-HsiaoChenNeural", "female2":"zh-TW-HsiaoYuNeural", "male":"zh-TW-YunJheNeural", "male_cn":"zh-CN-YunxiNeural"}
 TRANSITIONS = ("none","fade-in","fade-out","slide-in","slide-out","zoom-in","zoom-out")
 DEFAULTS = dict(aspect="9:16",voice=False,voice_type="female",voice_rate=1.0,
                 transition="none",motion="zoom",clip_duration=5,clip_speed=1.0,
                 fit="contain",subtitle_mode="sentence",subtitle_animation="none",
-                subtitle_position="two_thirds_bottom",font_size=58,
-                brand="none",title="",bgm_volume=0.15)
+                subtitle_position="safe_bottom",font_size=52,
+                brand="none",title="",bgm_volume=0.15,brand_outro=False)
 CHOICES = dict(aspect=("9:16","16:9","1:1"),voice_type=tuple(VOICES),
                transition=TRANSITIONS,motion=("static","zoom"),fit=("cover","contain"),
                subtitle_mode=("sentence","word_by_word"),subtitle_animation=("none","pop_spring"),
-               subtitle_position=("top","center","bottom","two_thirds_bottom"),
+               subtitle_position=("top","center","bottom","two_thirds_bottom","safe_bottom"),
                brand=("none","sy"))
 RANGES = dict(voice_rate=(0.7,1.3),clip_duration=(2,15),clip_speed=(0.5,2.0),
               font_size=(32,90),bgm_volume=(0.0,0.5))
@@ -41,8 +41,8 @@ def parse_job(raw):
         if not isinstance(val,str) or len(val)>limit or "\x00" in val or (required and not val.strip()):
             raise ValueError(f"{name} 文字不正確")
         q[name] = val.strip()
-    if type(q["voice"]) is not bool:
-        raise ValueError("voice 必須為布林值")
+    if type(q["voice"]) is not bool or type(q["brand_outro"]) is not bool:
+        raise ValueError("配音及片尾設定必須為布林值")
     for name, allowed in CHOICES.items():
         if q[name] not in allowed:
             raise ValueError(f"{name} 選項不正確")
@@ -56,7 +56,7 @@ def parse_job(raw):
             q[name]=float(x)
     return q
 
-def brand_card(q):
+def brand_card(q, outro=False):
     from PIL import Image, ImageDraw, ImageFont
     w,h=SIZES[q["aspect"]]
     im=Image.new("RGB",(w,h),"#2B2C2C")
@@ -67,13 +67,13 @@ def brand_card(q):
     d.rectangle((int(w*.05),int(h*.05),int(w*.95),int(h*.95)),outline="#44B6E8",width=max(3,s//200))
     d.rectangle((int(w*.08),int(h*.09),int(w*.92),int(h*.10)),fill="#44B6E8")
     d.text((w/2,h*.24),"翔越股份有限公司",font=font(.045),anchor="mm",fill="#FFFFFF")
-    title=q["title"] or "建築防護工藝"
+    title="專業工藝・安全守護" if outro else (q["title"] or "建築防護工藝")
     lines=[title[i:i+10] for i in range(0,len(title),10)]
     for i,line in enumerate(lines):
         d.text((w/2,h*.43+(i-(len(lines)-1)/2)*s*.10),line,font=font(.075),anchor="mm",fill="#FFFFFF")
     d.text((w/2,h*.78),"科技防災美學",font=font(.05),anchor="mm",fill="#79CDEB")
     b=BytesIO();im.save(b,format="PNG")
-    return ("brand.png",b.getvalue())
+    return ("outro.png" if outro else "brand.png",b.getvalue())
 
 def cli_args(q, paths, music=None):
     cmd=[sys.executable,"-X","utf8",str(ROOT/"cli.py"),
@@ -87,9 +87,11 @@ def cli_args(q, paths, music=None):
          "--voice-rate",str(q["voice_rate"]),"--stop-at","video",
          "--subtitle-enabled" if q["voice"] else "--no-subtitle-enabled",
          "--subtitle-display-mode",q["subtitle_mode"],"--subtitle-animation",q["subtitle_animation"],
-         "--subtitle-position",q["subtitle_position"],"--font-size",str(q["font_size"]),
+         "--subtitle-position","custom" if q["subtitle_position"]=="safe_bottom" else q["subtitle_position"],"--font-size",str(q["font_size"]),
          "--font-name","MicrosoftYaHeiBold.ttc","--text-fore-color","#FFFFFF","--stroke-color","#000000",
-         "--stroke-width","3","--bgm-type","custom" if music else "none"]
+         "--stroke-width","3","--subtitle-background-enabled","--subtitle-background-color","#20282F","--rounded-subtitle-background","--bgm-type","custom" if music else "none"]
+    if q["subtitle_position"]=="safe_bottom":
+        cmd+=["--custom-position","80"]
     if music:
         cmd+=["--bgm-file",str(music),"--bgm-volume",str(q["bgm_volume"])]
     return cmd
@@ -131,6 +133,17 @@ def run_job(q, assets, music=None, *, output_root=None):
         if result.returncode or len(outputs)!=1 or outputs[0].stat().st_size==0:
             raise RuntimeError(f"渲染未通過，請查看本機紀錄：{log}")
         from moviepy import VideoFileClip
+        if q["brand_outro"] and q["brand"]=="sy":
+            from moviepy import ImageClip, concatenate_videoclips
+            import numpy as np
+            from PIL import Image
+            outro_image=np.array(Image.open(BytesIO(brand_card(q,outro=True)[1])).convert("RGB"))
+            original=outputs[0]
+            temp=original.with_name("outro-render.mp4")
+            with VideoFileClip(str(original)) as source, ImageClip(outro_image).with_duration(2) as end:
+                with concatenate_videoclips([source,end],method="compose") as combined:
+                    combined.write_videofile(str(temp),fps=source.fps,codec="libx264",audio_codec="aac",logger=None)
+            temp.replace(original)
         with VideoFileClip(str(outputs[0])) as clip:
             if (clip.w,clip.h)!=SIZES[q["aspect"]] or not clip.duration or not clip.get_frame(0).size:
                 raise RuntimeError("輸出影片尺寸或解碼檢查失敗")
