@@ -37,3 +37,7 @@ uv run --frozen --python 3.11 python scripts/chatgpt_smoke_test.py
 ## Windows 一鍵安裝與驗收
 
 在 Windows PowerShell 執行 `scripts/install_windows_local.ps1`（可先閱讀程式）。自動檢查 Git、uv、安裝鎖定依賴，使用獨立 MPT_HOME 執行靜音與 Edge TTS 兩階段測試，檢查 1080×1920、影片解碼、非靜音音軌與 SRT 時間碼。輸出位於 `%LOCALAPPDATA%/MPT-ChatGPT/acceptance-*`，含 acceptance.log。最終仍需人工播放確認字幕是否正確呈現及旁白品質。本機測試尚未由 ChatGPT 實際執行。
+
+## Windows 繁體中文 CP950 修復
+
+若 Python 3.11 啟動時在 site.addpackage 發生 UnicodeDecodeError cp950，於呼叫 uv 或 Python 前先在同一 PowerShell 設定 `$env:PYTHONUTF8 = '1'` 及 `$env:PYTHONIOENCODING = 'utf-8'`。安裝程式已內建此設定並檢查 UTF-8 mode，無須變更全系統語系、刪除既有虛擬環境或重新安裝 Python。實際本機複驗結果仍須查閱 acceptance.log。
