@@ -49,8 +49,11 @@ try {
             }
             if (!$ready) { throw 'Local Ollama service unavailable.' }
         }
-        & $ollama pull 'qwen2.5:1.5b'
-        if ($LASTEXITCODE -ne 0) { throw 'Local model download failed.' }
+        $models=Invoke-RestMethod 'http://127.0.0.1:11434/api/tags' -TimeoutSec 5
+        if (!($models.models | Where-Object { $_.name -eq 'qwen2.5:1.5b' -and $_.size -gt 0 })) {
+            & $ollama pull 'qwen2.5:1.5b'
+            if ($LASTEXITCODE -ne 0) { throw 'Local model download failed.' }
+        } else { Write-Host 'Reusing existing local Qwen model.' }
         & $python -X utf8 scripts/chatgpt_live_acceptance.py
         if ($LASTEXITCODE -ne 0) { throw 'Ollama generation test failed.' }
         Write-Host 'PASS: local Ollama model and script generation'
