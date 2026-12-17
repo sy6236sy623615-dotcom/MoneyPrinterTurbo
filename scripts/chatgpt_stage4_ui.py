@@ -141,14 +141,15 @@ with archive:
     else: st.info("尚無本機成品")
 
 with diagnostics:
-    from chatgpt_live_acceptance import verify_stock,combined_test
+    from chatgpt_live_acceptance import verify_stock
+    from chatgpt_stage4_live import combined_test
     from chatgpt_stage4_ai import LOCAL_MODEL
     from chatgpt_stage4_voice import diagnose_male
     if st.button("診斷台灣中文男聲（免費 Edge TTS）"):
         st.json(diagnose_male())
     st.caption("語音服務無音訊時保留未通過狀態，普通話備選不等同台灣男聲。")
     st.subheader("免費服務實際驗收")
-    st.caption("下方整合驗收沿用已通過的第三階段整合流程；第四階段新運鏡可於影片製作頁測試。")
+    st.caption("下方整合驗收使用第四階段字數控制與主題配對。素材 downloaded 僅代表下載成功；整部影片另行驗證。")
     st.caption("使用非機密測試文案及公開素材。金鑰僅保留於目前本機工作階段，不寫入 GitHub 或驗收紀錄。")
     if st.button("驗收 Ollama 本機腳本"):
         try:
@@ -169,7 +170,12 @@ with diagnostics:
             HISTORY.mkdir(parents=True,exist_ok=True)
             with FileLock(str(HISTORY/".render.lock"),timeout=0):
                 with st.spinner("正在驗收實際服務及本機影片引擎"):
-                    result,reports=combined_test(pk,bk)
+                    bar=st.progress(0,text="生成腳本及配對素材")
+                    status=st.empty()
+                    def integration_progress(phase,fraction,elapsed,eta):
+                        bar.progress(float(fraction or 0),text=phase)
+                        status.caption(f"影片引擎已耗時 {elapsed:.0f} 秒｜"+(f"歷史估計剩餘 {eta} 秒" if eta is not None else "剩餘時間：尚無可靠估計"))
+                    result,reports=combined_test(pk,bk,progress=integration_progress)
             st.success("整合影片已生成"); st.json(reports); st.video(str(result)); st.code(str(result),language=None)
             if any(row["status"] in ("skipped","failed") for row in reports):
                 st.warning("部分素材 API 尚未通過；本次成功僅代表所使用來源與影片流程。")
