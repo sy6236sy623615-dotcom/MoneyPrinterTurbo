@@ -149,7 +149,7 @@ with diagnostics:
         st.json(diagnose_male())
     st.caption("語音服務無音訊時保留未通過狀態，普通話備選不等同台灣男聲。")
     st.subheader("免費服務實際驗收")
-    st.caption("下方整合驗收使用第四階段字數控制與主題配對。素材 downloaded 僅代表下載成功；整部影片另行驗證。")
+    st.caption("下方整合驗收使用第四階段字數控制與主題配對。逐一驗證素材搜尋、下載及解碼，再進行整部影片驗收。")
     st.caption("使用非機密測試文案及公開素材。金鑰僅保留於目前本機工作階段，不寫入 GitHub 或驗收紀錄。")
     if st.button("驗收 Ollama 本機腳本"):
         try:
