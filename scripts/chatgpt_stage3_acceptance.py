@@ -46,6 +46,21 @@ def main():
         try: draft_script("test","missing",30)
         except ValueError: pass
         else: raise AssertionError("Unknown Ollama model accepted")
+    from chatgpt_live_acceptance import combined_test
+    with patch("chatgpt_live_acceptance.verify_ollama",return_value="本機測試"), patch("chatgpt_live_acceptance.verify_stock") as stock, patch("chatgpt_live_acceptance.run_job",return_value=Path("mock.mp4")) as render:
+        _,reports=combined_test()
+        assert [x["status"] for x in reports]==["skipped","skipped","used"]
+        stock.assert_not_called()
+        assert render.call_args.args[1][0][0]=="local-demo.png"
+        stock.side_effect=RuntimeError("provider unavailable")
+        _,reports=combined_test("", "test-key")
+        assert [x["status"] for x in reports]==["skipped","failed","used"]
+        stock.side_effect=None
+        stock.return_value=(("stock.mp4",b"fixture"),{"provider":"Pixabay","status":"passed"})
+        _,reports=combined_test("", "test-key")
+        assert [x["status"] for x in reports]==["skipped","passed"]
+        assert render.call_args.args[1][0][0]=="stock.mp4"
+    print("PASS: optional provider routing (mocked; not live API acceptance)",flush=True)
     ui=AppTest.from_file(str(ROOT/"scripts"/"chatgpt_stage3_ui.py"),default_timeout=30).run()
     assert not ui.exception, str(ui.exception)
     print("PASS: task validation, source boundary checks, UI initial render",flush=True)
