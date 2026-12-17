@@ -8,6 +8,8 @@ LIMITS={15:(35,50),30:(70,100),60:(140,200)}
 def traditional(text):
     if os.name=="nt":
         fn=ctypes.windll.kernel32.LCMapStringEx
+        fn.argtypes=[ctypes.c_wchar_p,ctypes.c_uint32,ctypes.c_wchar_p,ctypes.c_int,ctypes.POINTER(ctypes.c_wchar),ctypes.c_int,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_ssize_t]
+        fn.restype=ctypes.c_int
         n=fn("zh-TW",0x04000000,text,-1,None,0,None,None,0)
         if n<=0: raise RuntimeError("Windows Chinese conversion unavailable")
         buf=ctypes.create_unicode_buffer(n)
