@@ -24,3 +24,12 @@ uv run --frozen python scripts/chatgpt_local_video.py --script-file "C:\Videos\s
 - --check 只驗證檔案、uv 與入口是否存在，不能證明影片生成成功。
 - 真正驗收：以非機密測試素材生成 MP4，確認畫面、配音、字幕、長度、非空檔案及播放正常。
 - ChatGPT 網頁的 GitHub 連線可操作原始碼，但不能直接啟動使用者電腦的終端；需要具備本機終端權限的 Codex 或其他 Agent。
+
+## 自動驗收（新增）
+
+```powershell
+uv sync --frozen --python 3.11
+uv run --frozen --python 3.11 python scripts/chatgpt_smoke_test.py
+```
+
+自動建立非機密測試素材與腳本、執行輸入檢查、實際呼叫 MoneyPrinterTurbo CLI 靜音渲染，並以 MoviePy 讀取新生成的 MP4 檔案、畫面、長度和尺寸。最後輸出 JSON 結果；只有 status=passed 才表示本機靜音渲染驗收成功。請勿同時執行其他影片生成任務。配音與字幕需另行驗收。
