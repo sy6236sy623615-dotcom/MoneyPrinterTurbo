@@ -24,6 +24,7 @@ function Require-Tool([string]$name, [string]$package) {
     }
 }
 $oldHome = $env:MPT_HOME
+$oldProjectEnv = $env:UV_PROJECT_ENVIRONMENT
 $oldUtf8 = $env:PYTHONUTF8
 $oldIoEncoding = $env:PYTHONIOENCODING
 $entered = $false
@@ -50,12 +51,16 @@ try {
     Invoke-Checked 'git' @('pull','--ff-only','origin',$branch)
     Invoke-Checked 'git' @('rev-parse','HEAD')
     $env:MPT_HOME = $run
-    Invoke-Checked 'uv' @('sync','--frozen','--python','3.11')
-    Invoke-Checked 'uv' @('run','--frozen','--python','3.11','python','-c','import sys; assert sys.flags.utf8_mode == 1; print(sys.version); print(sys.getfilesystemencoding())')
+    # Keep the old .venv intact. Avoid editable project .pth files containing non-ASCII paths.
+    $env:UV_PROJECT_ENVIRONMENT = Join-Path $base 'venv-runtime-noeditable'
+    Write-Host 'Installing locked dependencies in a separate non-editable environment.'
+    Invoke-Checked 'uv' @('sync','--frozen','--python','3.11','--no-install-project','--no-dev')
+    $pythonExe = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
+    Invoke-Checked $pythonExe @('-X','utf8','-c','import sys; assert sys.flags.utf8_mode == 1; print(sys.version); print(sys.getfilesystemencoding())')
     Write-Host 'TEST 1: silent local MP4'
-    Invoke-Checked 'uv' @('run','--frozen','--python','3.11','python','scripts/chatgpt_smoke_test.py')
+    Invoke-Checked $pythonExe @('-X','utf8','scripts/chatgpt_smoke_test.py')
     Write-Host 'TEST 2: Edge TTS + subtitle + 1080p MP4'
-    Invoke-Checked 'uv' @('run','--frozen','--python','3.11','python','scripts/chatgpt_smoke_test.py','--voice')
+    Invoke-Checked $pythonExe @('-X','utf8','scripts/chatgpt_smoke_test.py','--voice')
     Write-Host "PASS: automated tests. Review visual subtitles and narration manually. Files: $run"
 } catch {
     Write-Host "FAILED: $($_.Exception.Message)" -ForegroundColor Red
@@ -64,6 +69,7 @@ try {
 } finally {
     if ($entered) { Pop-Location }
     $env:MPT_HOME = $oldHome
+    $env:UV_PROJECT_ENVIRONMENT = $oldProjectEnv
     $env:PYTHONUTF8 = $oldUtf8
     $env:PYTHONIOENCODING = $oldIoEncoding
     Stop-Transcript | Out-Null
