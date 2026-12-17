@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 import requests
 
 OLLAMA="http://127.0.0.1:11434"
+LOCAL_MODEL="qwen2.5:1.5b"
 STOCK_HOSTS={"videos.pexels.com","images.pexels.com","www.pexels.com","cdn.pixabay.com","videos.pixabay.com","player.vimeo.com"}
 
 def local_session():
@@ -14,19 +15,19 @@ def ollama_models():
     with local_session() as s:
         r=s.get(OLLAMA+"/api/tags",timeout=5,allow_redirects=False)
         r.raise_for_status()
-        return [x["name"] for x in r.json().get("models",[]) if isinstance(x.get("name"),str)]
+        return [x["name"] for x in r.json().get("models",[]) if x.get("name")==LOCAL_MODEL and x.get("size",0)>0 and not x.get("remote_host")]
 
 def draft_script(topic,model,seconds):
     if not isinstance(topic,str) or not 1<=len(topic.strip())<=400 or seconds not in (15,30,60):
         raise ValueError("主題或長度不正確")
-    if model not in ollama_models():
+    if model != LOCAL_MODEL or model not in ollama_models():
         raise ValueError("請先安裝本機 Ollama 模型")
     prompt=f"以台灣繁體中文寫一段約 {seconds} 秒的影片口播稿，主題：{topic}。只回傳口播稿，不要標題、分鏡、Markdown，不編造工程認證或性能數字。"
     with local_session() as s:
         r=s.post(OLLAMA+"/api/generate",json={"model":model,"prompt":prompt,"stream":False,"options":{"num_predict":600}},timeout=(5,180),allow_redirects=False)
         r.raise_for_status()
         text=r.json().get("response","").strip()
-        if not text or len(text)>2000:
+        if not text or len(text)>2000 or not any("\u4e00"<=ch<="\u9fff" for ch in text):
             raise ValueError("模型未回傳有效稿件")
         return text
 
