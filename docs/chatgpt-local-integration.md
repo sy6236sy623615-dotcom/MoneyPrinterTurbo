@@ -33,3 +33,7 @@ uv run --frozen --python 3.11 python scripts/chatgpt_smoke_test.py
 ```
 
 自動建立非機密測試素材與腳本、執行輸入檢查、實際呼叫 MoneyPrinterTurbo CLI 靜音渲染，並以 MoviePy 讀取新生成的 MP4 檔案、畫面、長度和尺寸。最後輸出 JSON 結果；只有 status=passed 才表示本機靜音渲染驗收成功。請勿同時執行其他影片生成任務。配音與字幕需另行驗收。
+
+## Windows 一鍵安裝與驗收
+
+在 Windows PowerShell 執行 `scripts/install_windows_local.ps1`（可先閱讀程式）。自動檢查 Git、uv、安裝鎖定依賴，使用獨立 MPT_HOME 執行靜音與 Edge TTS 兩階段測試，檢查 1080×1920、影片解碼、非靜音音軌與 SRT 時間碼。輸出位於 `%LOCALAPPDATA%/MPT-ChatGPT/acceptance-*`，含 acceptance.log。最終仍需人工播放確認字幕是否正確呈現及旁白品質。本機測試尚未由 ChatGPT 實際執行。
