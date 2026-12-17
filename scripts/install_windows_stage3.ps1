@@ -36,7 +36,7 @@ try {
     $shortcut.Description = 'MoneyPrinterTurbo PRO local video studio (localhost only)'
     $shortcut.Save()
     Write-Host "Desktop shortcut created: $link"
-    Write-Host 'PASS: Stage 3 local sample and UI smoke. Open PRO shortcut. Live Ollama and stock API tests are separate.'
+    Write-Host 'PASS: Stage 3 baseline render and UI smoke. Check each VOICE_CHECK separately; live Ollama and stock API tests are separate.'
     Write-Host "Log: $log"
 } finally {
     Pop-Location
