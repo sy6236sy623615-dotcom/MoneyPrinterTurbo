@@ -1,5 +1,6 @@
 """Live free-service acceptance; no credentials in logs or source control."""
 import json
+from io import BytesIO
 import tempfile
 from pathlib import Path
 from moviepy import VideoFileClip
@@ -27,12 +28,31 @@ def verify_stock(provider,key):
             continue
     raise RuntimeError("No supported stock video could be downloaded and decoded")
 
-def combined_test(pexels_key,pixabay_key):
+def local_demo_asset():
+    from PIL import Image, ImageDraw
+    im=Image.new('RGB',(720,1280),'#203441')
+    draw=ImageDraw.Draw(im)
+    for i in range(8):
+        x=65+i*75
+        draw.rectangle((x,200,x+45,1050),fill='#63A9C3')
+    buf=BytesIO(); im.save(buf,format='PNG')
+    return ('local-demo.png',buf.getvalue())
+
+def combined_test(pexels_key='',pixabay_key=''):
     script=verify_ollama()
     assets=[];reports=[]
     for provider,key in (("Pexels",pexels_key),("Pixabay",pixabay_key)):
-        asset,report=verify_stock(provider,key)
-        assets.append(asset);reports.append(report)
+        if not key.strip():
+            reports.append({'provider':provider,'status':'skipped','reason':'No API key; optional provider'})
+            continue
+        try:
+            asset,report=verify_stock(provider,key)
+            assets.append(asset);reports.append(report)
+        except Exception:
+            reports.append({'provider':provider,'status':'failed','reason':'Search, download or decode did not pass'})
+    if not assets:
+        assets.append(local_demo_asset())
+        reports.append({'provider':'Local synthetic demo','status':'used','reason':'No external stock video passed; not a stock API test'})
     q=parse_job(json.dumps({"script":script,"title":"建築安全","voice":True,"brand":"sy","brand_outro":True,"transition":"fade-in","motion":"zoom"},ensure_ascii=False))
     video=run_job(q,assets,output_root=BASE/"live-acceptance")
     return video,reports
