@@ -1,0 +1,253 @@
+"""Stage 3 local studio: validated edit controls, offline brand cards, and job history."""
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import time
+import sys
+from datetime import datetime
+from uuid import uuid4
+from io import BytesIO
+
+from chatgpt_local_job import BASE, ROOT, EXTS, MAX_BYTES
+
+HISTORY = BASE / "production" / "jobs"
+VOICES = {"female":"zh-TW-HsiaoChenNeural", "female2":"zh-TW-HsiaoYuNeural", "male":"zh-TW-YunJheNeural", "male_cn":"zh-CN-YunxiNeural"}
+TRANSITIONS = ("none","fade-in","fade-out","slide-in","slide-out","zoom-in","zoom-out")
+DEFAULTS = dict(aspect="9:16",voice=False,voice_type="female",voice_rate=1.0,
+                transition="none",motion="zoom",clip_duration=5,clip_speed=1.0,
+                fit="contain",subtitle_mode="sentence",subtitle_animation="none",
+                subtitle_position="safe_bottom",font_size=52,
+                brand="none",title="",bgm_volume=0.15,brand_outro=False,brand_style="technology",product_motion="standard")
+CHOICES = dict(aspect=("9:16","16:9","1:1"),voice_type=tuple(VOICES),
+               transition=TRANSITIONS,motion=("static","zoom"),fit=("cover","contain"),
+               subtitle_mode=("sentence","word_by_word"),subtitle_animation=("none","pop_spring"),
+               subtitle_position=("top","center","bottom","two_thirds_bottom","safe_bottom"),
+               brand=("none","sy"),brand_style=("technology","fire","flood"),product_motion=("standard","push_in","pull_out","pan_left","pan_right"))
+RANGES = dict(voice_rate=(0.7,1.3),clip_duration=(2,15),clip_speed=(0.5,2.0),
+              font_size=(32,90),bgm_volume=(0.0,0.5))
+SIZES = {"9:16":(1080,1920),"16:9":(1920,1080),"1:1":(1080,1080)}
+MUSIC = {".mp3",".wav",".m4a",".aac",".flac",".ogg"}
+
+def parse_job(raw):
+    if not isinstance(raw,str) or len(raw.encode("utf-8")) > 20000:
+        raise ValueError("任務文字太長")
+    data = json.loads(raw)
+    if not isinstance(data,dict) or set(data) - (set(DEFAULTS)|{"script"}):
+        raise ValueError("任務含未允許的欄位")
+    q = {**DEFAULTS,**data}
+    for name, limit, required in (("script",2000,True),("title",30,False)):
+        val = q.get(name)
+        if not isinstance(val,str) or len(val)>limit or "\x00" in val or (required and not val.strip()):
+            raise ValueError(f"{name} 文字不正確")
+        q[name] = val.strip()
+    if type(q["voice"]) is not bool or type(q["brand_outro"]) is not bool:
+        raise ValueError("配音及片尾設定必須為布林值")
+    for name, allowed in CHOICES.items():
+        if q[name] not in allowed:
+            raise ValueError(f"{name} 選項不正確")
+    for name,(lo,hi) in RANGES.items():
+        x=q[name]
+        if type(x) not in (int,float) or not math.isfinite(x) or not lo<=x<=hi:
+            raise ValueError(f"{name} 超出範圍")
+        if name in ("clip_duration","font_size") and type(x) is not int:
+            raise ValueError(f"{name} 須為整數")
+        if name not in ("clip_duration","font_size"):
+            q[name]=float(x)
+    return q
+
+def brand_card(q, outro=False):
+    from PIL import Image, ImageDraw, ImageFont
+    w,h=SIZES[q["aspect"]]
+    im=Image.new("RGB",(w,h),"#2B2C2C")
+    d=ImageDraw.Draw(im)
+    fontpath=ROOT/"resource"/"fonts"/"MicrosoftYaHeiBold.ttc"
+    s=min(w,h)
+    font=lambda n:ImageFont.truetype(str(fontpath),max(20,int(s*n)))
+    for i in range(7):
+        y=int(h*(.12+i*.025))
+        d.line((int(w*.05),y,int(w*.20),y),fill="#254C5D",width=2)
+        d.line((int(w*.80),y,int(w*.95),y),fill="#254C5D",width=2)
+    d.rectangle((int(w*.05),int(h*.05),int(w*.95),int(h*.95)),outline="#44B6E8",width=max(3,s//200))
+    d.rectangle((int(w*.08),int(h*.09),int(w*.92),int(h*.10)),fill="#44B6E8")
+    d.text((w/2,h*.24),"翔越股份有限公司",font=font(.045),anchor="mm",fill="#FFFFFF")
+    title="專業工藝・安全守護" if outro else (q["title"] or {"technology":"建築防護工藝","fire":"防火捲門","flood":"防水閘門"}[q["brand_style"]])
+    lines=[title[i:i+10] for i in range(0,len(title),10)]
+    for i,line in enumerate(lines):
+        d.text((w/2,h*.43+(i-(len(lines)-1)/2)*s*.10),line,font=font(.075),anchor="mm",fill="#FFFFFF")
+    d.text((w/2,h*.64),"科技防災美學",font=font(.05),anchor="mm",fill="#79CDEB")
+    b=BytesIO();im.save(b,format="PNG")
+    return ("outro.png" if outro else "brand.png",b.getvalue())
+
+def cli_args(q, paths, music=None):
+    cmd=[sys.executable,"-X","utf8",str(ROOT/"cli.py"),
+         "--video-script",q["script"],"--video-source","local",
+         "--video-materials",",".join(str(p) for p in paths),
+         "--video-aspect",q["aspect"],"--video-count","1","--video-concat-mode","sequential",
+         "--video-fit-mode",q["fit"],"--video-transition-mode",q["transition"],
+         "--image-motion",q["motion"],"--video-clip-duration",str(q["clip_duration"]),
+         "--video-clip-speed",str(q["clip_speed"]),
+         "--voice-name",VOICES[q["voice_type"]] if q["voice"] else "no-voice",
+         "--voice-rate",str(q["voice_rate"]),"--stop-at","video",
+         "--subtitle-enabled" if q["voice"] else "--no-subtitle-enabled",
+         "--subtitle-display-mode",q["subtitle_mode"],"--subtitle-animation",q["subtitle_animation"],
+         "--subtitle-position","custom" if q["subtitle_position"]=="safe_bottom" else q["subtitle_position"],"--font-size",str(q["font_size"]),
+         "--font-name","MicrosoftYaHeiBold.ttc","--text-fore-color","#FFFFFF","--stroke-color","#000000",
+         "--stroke-width","3","--subtitle-background-enabled","--subtitle-background-color","#20282F","--rounded-subtitle-background","--bgm-type","custom" if music else "none"]
+    if q["subtitle_position"]=="safe_bottom":
+        cmd+=["--custom-position","80"]
+    if music:
+        cmd+=["--bgm-file",str(music),"--bgm-volume",str(q["bgm_volume"])]
+    return cmd
+
+def run_job(q, assets, music=None, *, output_root=None, progress=None):
+    started=time.monotonic()
+    def notify(phase, fraction=None, eta=None):
+        if progress: progress(phase,fraction,time.monotonic()-started,eta)
+    notify("檢查素材與設定",0.02)
+    q=parse_job(json.dumps(q,ensure_ascii=False))
+    if not 1<=len(assets)<=12 or sum(len(data) for _,data in assets)>MAX_BYTES:
+        raise ValueError("選擇 1–12 個素材，總計不超過 150 MiB")
+    if any(Path(name).suffix.lower() not in EXTS or not data for name,data in assets):
+        raise ValueError("素材格式不支援或內容為空")
+    if music and (Path(music[0]).suffix.lower() not in MUSIC or not 0<len(music[1])<=25*1024*1024):
+        raise ValueError("音樂須為支援的格式，且不超過 25 MiB")
+    if q["brand"]=="sy":
+        assets=[brand_card(q),*assets]
+    job=(Path(output_root) if output_root else HISTORY)/uuid4().hex
+    incoming=job/"input"; incoming.mkdir(parents=True,exist_ok=False)
+    paths=[]
+    photo_ext={".jpg",".jpeg",".png",".webp"}
+    for i,(name,data) in enumerate(assets):
+        path=incoming/(str(i)+Path(name).suffix.lower())
+        path.write_bytes(data)
+        if q["product_motion"]!="standard" and path.suffix in photo_ext and not (q["brand"]=="sy" and i==0):
+            notify(f"照片進階運鏡 {i+1}/{len(assets)}",0.05+0.15*(i/len(assets)))
+            path=animate_photo(path,q)
+        paths.append(path)
+    if any("," in str(p) for p in paths):
+        raise ValueError("本機資料夾路徑不能包含逗號")
+    track=None
+    if music:
+        directory=job/"storage"/"bgm";directory.mkdir(parents=True)
+        track=directory/("user-music"+Path(music[0]).suffix.lower())
+        track.write_bytes(music[1])
+    meta={"created":datetime.now().isoformat(timespec="seconds"),"status":"rendering","title":q["title"] or q["script"][:25],"settings":q,"asset_count":len(assets),"music":bool(track)}
+    manifest=job/"job.json"
+    def save():
+        temp=job/"job.tmp";temp.write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding="utf-8");temp.replace(manifest)
+    save()
+    env=os.environ.copy();env.update(MPT_HOME=str(job),PYTHONUTF8="1",PYTHONIOENCODING="utf-8")
+    log=job/"render.log"
+    try:
+        notify("影片引擎啟動",0.22)
+        with log.open("wb") as out:
+            with subprocess.Popen(cli_args(q,paths,track),cwd=ROOT,env=env,stdout=out,stderr=subprocess.STDOUT) as proc:
+                while proc.poll() is None:
+                    phase,fraction=read_phase(log)
+                    notify(phase,fraction,estimate_eta(job.parent,q,time.monotonic()-started))
+                    time.sleep(1)
+                code=proc.returncode
+        outputs=list((job/"storage"/"tasks").glob("*/final-*.mp4"))
+        if code or len(outputs)!=1 or outputs[0].stat().st_size==0:
+            raise RuntimeError(f"渲染未通過，請查看本機紀錄：{log}")
+        from moviepy import VideoFileClip
+        if q["brand_outro"] and q["brand"]=="sy":
+            notify("合成品牌片尾",0.93)
+            from moviepy import ImageClip, concatenate_videoclips
+            import numpy as np
+            from PIL import Image
+            outro_image=np.array(Image.open(BytesIO(brand_card(q,outro=True)[1])).convert("RGB"))
+            original=outputs[0]
+            temp=original.with_name("outro-render.mp4")
+            with VideoFileClip(str(original)) as source, ImageClip(outro_image).with_duration(2) as end:
+                with concatenate_videoclips([source,end],method="compose") as combined:
+                    combined.write_videofile(str(temp),fps=source.fps,codec="libx264",audio_codec="aac",logger=None)
+            temp.replace(original)
+        with VideoFileClip(str(outputs[0])) as clip:
+            if (clip.w,clip.h)!=SIZES[q["aspect"]] or not clip.duration or not clip.get_frame(0).size:
+                raise RuntimeError("輸出影片尺寸或解碼檢查失敗")
+            if q["voice"] and (clip.audio is None or not (outputs[0].parent/"subtitle.srt").is_file()):
+                raise RuntimeError("配音或字幕未通過檢查")
+            meta.update(status="passed",wall_seconds=round(time.monotonic()-started,2),duration=clip.duration,resolution=[clip.w,clip.h],video=str(outputs[0].relative_to(job)))
+        save()
+        notify("影片完成",1.0,0)
+        return outputs[0]
+    except Exception:
+        meta["status"]="failed";save();raise
+
+def history(root=HISTORY):
+    result=[]
+    for p in sorted(Path(root).glob("*/job.json"),key=lambda p:p.stat().st_mtime,reverse=True):
+        try:
+            record=json.loads(p.read_text(encoding="utf-8"))
+            if record.get("status")=="passed":
+                video=(p.parent/record["video"]).resolve()
+                if not video.is_relative_to(p.parent.resolve()) or not video.is_file():
+                    continue
+                result.append((record,video))
+        except (OSError,ValueError,KeyError,TypeError):
+            continue
+    # Include successful Stage 2 jobs, which do not have manifests.
+    for video in sorted(Path(root).glob("*/storage/tasks/*/final-*.mp4"),key=lambda p:p.stat().st_mtime,reverse=True):
+        job=video.parents[3]
+        if not (job/"job.json").exists():
+            result.append(({"title":"第二階段本機影片","status":"legacy","created":datetime.fromtimestamp(video.stat().st_mtime).isoformat(timespec="seconds")},video))
+    return sorted(result,key=lambda x:x[0].get("created",""),reverse=True)
+
+
+def read_phase(log):
+    try:
+        with log.open("rb") as f:
+            f.seek(max(0,log.stat().st_size-65536))
+            tail=f.read().decode("utf-8",errors="replace").lower()
+    except OSError:
+        return "影片引擎處理中",0.22
+    for term,label,pct in (("generating video:","成品影片渲染",.82),("combine_videos","合成素材",.65),("preprocess local materials","處理影片素材",.50),("generating subtitle","生成字幕",.42),("generating audio","語音配音",.33)):
+        if term in tail: return label,pct
+    return "影片引擎處理中",.22
+
+def estimate_eta(root,q,elapsed):
+    # Use comparable completed jobs only. Not a predicted deadline.
+    import statistics
+    values=[]
+    for record,_ in history(root):
+        s=record.get("settings",{})
+        if s.get("aspect")==q["aspect"] and s.get("voice")==q["voice"] and s.get("product_motion")==q["product_motion"] and abs(len(s.get("script",""))-len(q["script"]))<=max(10,len(q["script"])*.25):
+            if isinstance(record.get("wall_seconds"),(int,float)): values.append(record["wall_seconds"])
+        if len(values)>=5: break
+    if len(values)<3: return None
+    estimate=statistics.median(values)-elapsed
+    return round(estimate) if estimate>0 else None
+
+def animate_photo(path,q):
+    """Generate a real local motion clip, preserving aspect using a padded canvas."""
+    from PIL import Image,ImageOps
+    from imageio_ffmpeg import get_ffmpeg_exe
+    mode=q["product_motion"]
+    w,h=SIZES[q["aspect"]]
+    w,h=w//2,h//2
+    # Use a large padded canvas, allowing movement without stretching the product.
+    with Image.open(path) as im:
+        im=ImageOps.exif_transpose(im).convert("RGB")
+        if min(im.size)<480: raise ValueError("產品照片至少需要 480×480")
+        if q["fit"]=="cover":
+            im=ImageOps.fit(im,(w*2,h*2))
+        else:
+            im=ImageOps.contain(im,(int(w*1.65),int(h*1.65)))
+            canvas=Image.new("RGB",(w*2,h*2),"#20282F")
+            canvas.paste(im,((canvas.width-im.width)//2,(canvas.height-im.height)//2));im=canvas
+        normalized=path.with_suffix(".motion.png")
+        im.save(normalized)
+    frames=q["clip_duration"]*24
+    if mode=="push_in": z=f"1.0+0.13*on/{max(1,frames-1)}"
+    elif mode=="pull_out": z=f"1.13-0.13*on/{max(1,frames-1)}"
+    else: z="1.13"
+    x="iw/2-iw/zoom/2"
+    if mode=="pan_left": x=f"(iw-iw/zoom)*(1-on/{max(1,frames-1)})"
+    if mode=="pan_right": x=f"(iw-iw/zoom)*on/{max(1,frames-1)}"
+    out=path.with_suffix(".motion.mp4")
+    vf=f"zoompan=z='{z}':x='{x}':y='ih/2-ih/zoom/2':d={frames}:s={w}x{h}:fps=24"
+    subprocess.run([get_ffmpeg_exe(),"-hide_banner","-loglevel","error","-y","-i",str(normalized),"-vf",vf,"-frames:v",str(frames),"-c:v","libx264","-pix_fmt","yuv420p",str(out)],check=True)
+    return out
