@@ -48,7 +48,7 @@ with edit:
         key=st.text_input("免費 API Key（僅本機工作階段）",type="password",key="stock_key_"+provider)
         st.markdown("[Pexels 免費金鑰](https://www.pexels.com/api/) · [Pixabay 免費金鑰](https://pixabay.com/api/docs/)")
         query=st.text_input("搜尋關鍵字",max_chars=100)
-        st.caption("需要自行申請免費金鑰；使用前確認素材授權。搜尋詞會傳送到所選網站。")
+        st.caption("Pexels 若暫停發放新金鑰，可改用 Pixabay 或本機素材。使用前確認素材授權；搜尋詞會傳送到所選網站。")
         if st.button("搜尋素材"):
             try: st.session_state["stock_rows"]=stock_search(provider,key,query); st.session_state["stock_provider"]=provider
             except Exception as e: st.error(str(e));st.session_state["stock_rows"]=[]
@@ -130,8 +130,9 @@ with diagnostics:
         try:
             script_test=verify_ollama(); st.success("本機 AI 腳本生成成功"); st.write(script_test)
         except Exception: st.error("Ollama 未通過，請確認本機模型與服務")
-    pk=st.text_input("Pexels 免費 API Key",type="password",key="verify_pexels")
-    bk=st.text_input("Pixabay 免費 API Key",type="password",key="verify_pixabay")
+    st.info("素材 API 為選用：有任一免費金鑰即可測試該來源；兩者皆不可用時，以本機合成示範圖驗收影片流程，不代表素材 API 通過。")
+    pk=st.text_input("Pexels 免費 API Key（選用）",type="password",key="verify_pexels")
+    bk=st.text_input("Pixabay 免費 API Key（選用）",type="password",key="verify_pixabay")
     for provider,key in (("Pexels",pk),("Pixabay",bk)):
         if st.button("驗收 "+provider,disabled=not key):
             try:
@@ -139,11 +140,13 @@ with diagnostics:
                 st.success(provider+"：搜尋、下載及影片解碼通過");st.json(report)
             except Exception: st.error(provider+" 未通過，請確認金鑰、免費額度、連線或下載來源")
     agree=st.checkbox("我同意使用公開測試素材及免費 Edge TTS 進行完整影片驗收，並確認素材授權")
-    if st.button("完整驗收：AI 腳本＋兩個素材來源＋配音字幕＋品牌片尾",disabled=not (pk and bk and agree)):
+    if st.button("整合驗收：AI 腳本＋可用素材＋配音字幕＋品牌片尾",disabled=not agree):
         try:
             HISTORY.mkdir(parents=True,exist_ok=True)
             with FileLock(str(HISTORY/".render.lock"),timeout=0):
                 with st.spinner("正在驗收實際服務及本機影片引擎"):
                     result,reports=combined_test(pk,bk)
-            st.success("完整影片已生成"); st.json(reports); st.video(str(result)); st.code(str(result),language=None)
+            st.success("整合影片已生成"); st.json(reports); st.video(str(result)); st.code(str(result),language=None)
+            if any(row["status"] in ("skipped","failed") for row in reports):
+                st.warning("部分素材 API 尚未通過；本次成功僅代表所使用來源與影片流程。")
         except Exception: st.error("完整驗收尚未通過，請先分別驗收各項服務並查看本機 live-acceptance 紀錄")
