@@ -69,3 +69,34 @@ PRO 的「串接驗收」頁面可直接輸入兩個免費素材金鑰（不提�
 ### 素材 API 選用與無金鑰模式
 
 依使用者提供的 Pexels 申請畫面，新金鑰目前暫停發放。保留既有金鑰支援，但不要求 Pexels；Pixabay 亦為選用。整合驗收對各供應商分別記錄 passed / failed / skipped，僅在沒有任何成功的外部素材時使用本機合成示範圖。影片成功不代表未測試的 API 通過。不繞過網站 API 權限；使用者也可在一般影片製作頁面匯入合法下載的本機素材。上述修改仍需在 Windows 複驗。
+
+## 第四階段 V4（保留原 PRO）
+
+使用 scripts/install_windows_stage4.ps1 更新既有分支，沿用現有 Python/FFmpeg/Ollama 環境，不增加付費服務。先執行語法、介面、運鏡、品牌及本機 CLI 影片驗收，成功後新增獨立 MoneyPrinterTurbo PRO V4.lnk，綁定 127.0.0.1:8505，黑金主題；原 8504 及 8503 入口保留。記錄為 stage4-*.log。
+
+- 本機 AI：15/30/60 秒對應中文及英數 35–50 / 70–100 / 140–200 字（不計標點），Windows NLS 繁體轉換、台灣用語替換、格式檢查、最多三次生成；不符合則回報失敗而非截斷。字數不是精準配音秒數，文案內容仍需人工核對。
+- 素材配對：由腳本主題對照最多三組英文關鍵字，搜尋合法來源、去重與推薦，並由使用者確認。這是主題關鍵字配對，並非影像辨識或語義相似度模型；不將私人完整腳本傳送素材平台。
+- 翔越科技、防火捲門、防水閘門三種文字片頭模板及原有片尾；沒有官方 LOGO 檔案，不擅自生成公司 LOGO 或工程認證。
+- 進階照片運鏡：FFmpeg 推近、拉遠及左右平移，使用畫布與裁切控制，不拉伸畫面。開發環境已驗證四種 540×960 運鏡測試的實際編碼及前後影格差異；仍須 Windows 完整影片測試。
+- 進度：素材處理與 CLI 日誌階段、已耗時；至少三筆類似歷史完成任務才以中位數估計剩餘時間，不保證完成時間。進度為階段估計，非逐幀精確百分比。
+- 台灣男聲：保留雲哲原始音色，獨立測試多段文字與三種語速。外部服務若無音訊不算修復，不將普通話音色當台灣男聲。
+- V4 串接驗收：本機 Ollama 字數合格後，依主題搜尋可用素材 API，逐檔下載與解碼，生成配音、字幕、品牌片尾及 MP4；保存 source-credits.json（不含金鑰）。Pexels 可略過，Pixabay 仍需本機輸入既有免費金鑰。若無可用素材改用合成圖並明確標記。
+
+### 本機終端 Agent 呼叫方式
+
+以使用者確認的 JSON 檔及本機素材路徑呼叫；--approve 表示已確認素材權利與外部配音服務使用。禁止 JSON 內嵌命令、URL 或任意檔案操作。不建立遠端控制服務或公開隧道。網頁版 ChatGPT 沒有本機 Windows 終端權限，仍須由本機 Agent 或使用者啟動，不能宣稱已完成網頁版直接控制。
+
+```powershell
+$base = Join-Path $env:LOCALAPPDATA 'MPT-ChatGPT'
+$python = Join-Path $base 'venv-runtime-noeditable/Scripts/python.exe'
+Set-Location (Join-Path $base 'source')
+& $python -X utf8 scripts/chatgpt_stage4_cli.py --request 'C:/Videos/request.json' --material 'C:/Videos/photo.jpg' --approve
+```
+
+JSON 範例：
+
+```json
+{"script":"以專業工藝，打造更安全的建築環境。","aspect":"9:16","voice":true,"brand":"sy","brand_style":"fire","brand_outro":true,"product_motion":"push_in"}
+```
+
+V4 的 Windows 驗收仍未執行；不可將 GitHub 提交、模擬素材配對或開發環境的 FFmpeg 測試視為完整實機驗收。
