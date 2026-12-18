@@ -108,5 +108,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("video");p.add_argument("srt");p.add_argument("output")
+    p.add_argument("--style",type=Path,help="Optional local subtitle style JSON")
+    p.add_argument("--words",type=Path,help="Actual Whisper word timestamps, for word animation")
     a=p.parse_args()
-    print("PASS: burned subtitle render, decode and caption-zone pixel check:",burn_subtitles(a.video,a.srt,a.output))
+    import json
+    style=json.loads(a.style.read_text(encoding="utf-8-sig")) if a.style else None
+    words=json.loads(a.words.read_text(encoding="utf-8-sig")) if a.words else None
+    stats={}
+    output=burn_subtitles(a.video,a.srt,a.output,style=style,words=words,stats=stats)
+    print("PASS: burned subtitle render, decode and caption-zone pixel check:",output,json.dumps(stats,ensure_ascii=False))
