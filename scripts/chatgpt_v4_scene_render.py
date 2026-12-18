@@ -25,7 +25,10 @@ def frame_counts(scenes):
         counts.append(n);end=b
     return counts
 
-def render_scenes(scenes,assets,aspect="9:16",narration=None,*,approved=False,root=None):
+def render_scenes(scenes,assets,aspect="9:16",narration=None,*,approved=False,root=None,encoder="libx264",narration_delay=0):
+    if encoder not in ("libx264","h264_nvenc"): raise ValueError("Unsupported encoder")
+    if type(narration_delay) not in (int,float) or not math.isfinite(narration_delay) or not 0<=narration_delay<=5: raise ValueError("Invalid narration delay")
+    encode=["-c:v","libx264","-preset","veryfast","-crf","20","-threads","2"] if encoder=="libx264" else ["-c:v","h264_nvenc","-preset","p4","-rc","vbr","-cq","20","-b:v","0"]
     if approved is not True: raise ValueError("必須確認素材及聲音使用權")
     counts=frame_counts(scenes)
     if aspect not in SIZES or len(assets)!=len(counts) or sum(len(data) for _,data in assets)>MAX_BYTES: raise ValueError("每段需一份素材，總計最多150 MiB")
@@ -37,28 +40,28 @@ def render_scenes(scenes,assets,aspect="9:16",narration=None,*,approved=False,ro
         if Path(name).suffix.lower() not in MUSIC or not 0<len(data)<=25*1024*1024: raise ValueError("旁白格式或容量不正確")
         voice=job/("voice"+Path(name).suffix.lower());voice.write_bytes(data)
         info=inspect_audio(voice,max_seconds=61)
-        if info["seconds"]>total+.05: raise ValueError("旁白長於分鏡，請調整時間；不自動截斷")
+        if info["seconds"]+narration_delay>total+.05: raise ValueError("旁白長於分鏡，請調整時間；不自動截斷")
     clips=[]; timings=[]
     for i,((name,data),n) in enumerate(zip(assets,counts)):
         t=time.monotonic(); suffix=Path(name).suffix.lower();source=job/(f"asset-{i}"+suffix);source.write_bytes(data)
         out=job/f"scene-{i}.mp4"
         vf=f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x20282F,setsar=1,fps={FPS},format=yuv420p"
         args=["-loop","1","-framerate",str(FPS)] if suffix in (".jpg",".jpeg",".png",".webp") else ["-stream_loop","-1"]
-        ff([*args,"-i",str(source),"-map","0:v:0","-an","-vf",vf,"-frames:v",str(n),"-c:v","libx264","-preset","veryfast","-crf","20","-threads","2","-pix_fmt","yuv420p",str(out)],log)
+        ff([*args,"-i",str(source),"-map","0:v:0","-an","-vf",vf,"-frames:v",str(n),*encode,"-pix_fmt","yuv420p",str(out)],log)
         with VideoFileClip(str(out)) as clip:
             if (clip.w,clip.h)!=(w,h) or abs(clip.duration-n/FPS)>.06: raise RuntimeError("分鏡輸出長度錯誤")
         clips.append(out);timings.append(round(time.monotonic()-t,3))
     concat=job/"concat.txt";concat.write_text("\n".join("file '"+p.name+"'" for p in clips),encoding="ascii")
     output=job/"final-scenes.mp4"
     args=["-f","concat","-safe","1","-i",str(concat)]
-    if narration: args+=["-i",str(voice),"-map","0:v:0","-map","1:a:0","-c:a","aac","-af","apad"]
+    if narration: args+=["-i",str(voice),"-map","0:v:0","-map","1:a:0","-c:a","aac","-af",f"adelay={round(narration_delay*1000)}:all=1,apad"]
     else: args+=["-map","0:v:0","-an"]
     ff([*args,"-c:v","copy","-t",str(total),"-movflags","+faststart",str(output)],log)
     validate_decode(output,log)
     with VideoFileClip(str(output)) as clip:
         if abs(clip.duration-total)>.1 or (clip.w,clip.h)!=(w,h): raise RuntimeError("成品時間或尺寸不正確")
         if narration and clip.audio is None: raise RuntimeError("旁白遺失")
-    report={"status":"passed","scope":"ordered scene render and full decode; visual quality and narration synchronization require review","seconds":total,"resolution":[w,h],"wall_seconds":round(time.monotonic()-start,3),"scene_seconds":timings,"frames_per_scene":counts,"audio":bool(narration),"file":str(output)}
+    report={"status":"passed","scope":"ordered scene render and full decode; visual quality and narration synchronization require review","seconds":total,"resolution":[w,h],"wall_seconds":round(time.monotonic()-start,3),"scene_seconds":timings,"frames_per_scene":counts,"audio":bool(narration),"encoder":encoder,"narration_delay_seconds":narration_delay,"file":str(output)}
     if narration: report["audio_check"]=inspect_audio(output,max_seconds=61)
     (job/"scene-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     return output,report
