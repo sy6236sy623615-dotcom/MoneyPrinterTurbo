@@ -38,6 +38,14 @@ try {
     $shortcut.Description = 'MoneyPrinterTurbo PRO V4 local video studio (localhost only)'
     $shortcut.Save()
     Write-Host "Desktop shortcut created: $link"
+    $taskLink=Join-Path $desktop 'MPT V4 - Run ChatGPT Task.lnk'
+    $taskShortcut=$shell.CreateShortcut($taskLink)
+    $taskShortcut.TargetPath=Join-Path $PSHOME 'powershell.exe'
+    $taskShortcut.Arguments='-NoProfile -STA -NoExit -ExecutionPolicy Bypass -File "'+(Join-Path $src 'scripts\run_windows_v4_task.ps1')+'"'
+    $taskShortcut.WorkingDirectory=$src
+    $taskShortcut.Description='Select approved JSON and actual local product media'
+    $taskShortcut.Save()
+    Write-Host "Local task shortcut created: $taskLink"
     Write-Host 'PASS: V4 maintenance baseline. Check OFFLINE_TW_MALE separately. Live stock matching and real product media require local input.'
     Write-Host "Log: $log"
 } finally {
