@@ -13,7 +13,7 @@ def advanced(base,script,history):
         from chatgpt_v4_integrated import run_integrated,TOPICS
         from chatgpt_stage4_job import HISTORY,MAX_BYTES
         from filelock import FileLock
-        st.caption("使用本機已核准素材及本人旁白。自動辨識字幕、分鏡分類、主題影像篩選、動態片頭尾與 GPU 編碼測試；字幕為可切換字幕軌。")
+        st.caption("使用本機已核准素材及本人旁白。自動辨識字幕、分鏡分類、主題影像篩選、動態片頭尾與 GPU 編碼測試；預設永久顯示繁體中文字幕，另保留可切換字幕版。")
         topic_full=st.selectbox("完整影片主題",list(TOPICS),key="full_topic")
         script_full=st.text_area("完整影片文案",value=script or "",max_chars=500,key="full_script")
         full_assets=st.file_uploader("已獲授權的實際照片／影片（1–8份）",type=["jpg","jpeg","png","webp","mp4","mov","avi","mkv"],accept_multiple_files=True,key="full_assets")
@@ -42,7 +42,7 @@ def advanced(base,script,history):
         if st.session_state.get("full_output"):
             out,report=st.session_state["full_output"]
             st.json(report);st.video(out)
-            st.caption("播放軟字幕需使用支援字幕軌的播放器；另有同目錄 narration.srt。")
+            st.caption("本成品字幕直接顯示於畫面；另保留 final-enterprise-soft.mp4 與 narration.srt。")
     st.divider()
     st.subheader("免費備援素材｜Wikimedia Commons")
     st.caption("不需金鑰；目前支援照片。搜尋詞會傳送公開服務。個別授權、署名及修改條件需自行確認。")
