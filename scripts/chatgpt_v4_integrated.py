@@ -73,25 +73,31 @@ def probe_nvenc():
 def screen_assets(assets,model,topic,root):
     if model not in local_models(VISION_MODELS): raise ValueError("本機視覺模型未就緒")
     if not 1<=len(assets)<=8 or sum(len(data) for _,data in assets)>MAX_BYTES: raise ValueError("素材限1–8份，合計150 MiB")
+    from chatgpt_v4_vision_cache import cached_review,model_digest
+    digest=model_digest(model)
     ranked=[];reports=[]
     for i,(name,data) in enumerate(assets):
         ext=Path(name).suffix.lower()
         if ext not in EXTS or not data or len(data)>45*1024*1024: raise ValueError("每份辨識素材上限45 MiB，格式需支援")
         p=root/f"candidate-{i}{ext}";p.write_bytes(data)
         try:
-            result=visual_review(p,model,topic)
+            result,cache_hit=cached_review(p,model,topic,BASE,visual_review,digest)
         except Exception as e:
             reports.append({"asset_index":i,"name":Path(name).name,"eligible":False,"reason":str(e)[:300]});continue
         frames=result["frames"]
         minimum=70 if topic=="建築防護" else 80
         # All sampled frames must clear threshold and express no uncertainty.
         eligible=bool(frames) and all(x["score"]>=minimum and not x["uncertain"] for x in frames)
-        reports.append({"asset_index":i,"name":Path(name).name,"eligible":eligible,"result":result})
+        reports.append({"asset_index":i,"name":Path(name).name,"eligible":eligible,"result":result,"cache_hit":cache_hit})
         if eligible: ranked.append((result["score"],i))
     ranked.sort(key=lambda x:(-x[0],x[1]))
     return [i for _,i in ranked],reports
 
-def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="qwen2.5vl:7b",aspect="9:16",prefer_gpu=True,benchmark=False,approved=False,root=None):
+def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="qwen2.5vl:7b",aspect="9:16",prefer_gpu=True,benchmark=False,approved=False,root=None,caption_style=None,encoder_mode=None):
+    from chatgpt_v4_caption_style import settings
+    from chatgpt_v4_encoder_choice import cohort,choose,record
+    caption=settings(caption_style)
+    mode=encoder_mode or ("gpu" if prefer_gpu else "cpu")
     if approved is not True: raise ValueError("確認本人聲音及所有素材使用權後才能製作")
     if topic not in TOPICS: raise ValueError("主題不正確")
     if bool(narration)==bool(profile_id): raise ValueError("選擇本人錄音或私人聲音設定其中一種")
@@ -112,7 +118,7 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         report["steps"]["voice"]={"source":"consented_reference_synthesis" if profile_id else "user_recording","seconds":info["seconds"]}
         save()
         t=time.monotonic()
-        _,rows=transcribe_local(voice,BASE/"optional-ai"/"whisper-base")
+        _,rows=transcribe_local(voice,BASE/"optional-ai"/"whisper-base",word_timestamps=caption["animation"]=="word")
         normalize=lambda s: re.sub(r"[^\w\u3400-\u9fff]","",s)
         actual="".join(str(x["text"]) for x in rows)
         similarity=SequenceMatcher(None,normalize(script),normalize(actual)).ratio()
@@ -121,8 +127,10 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         if similarity<.65: raise ValueError("辨識旁白與影片文案差異過大，請核對音檔及文案")
         plan=timed_plan(rows,info["seconds"])
         offset=[{"start":max(0,float(x["start"]))+2,"end":min(info["seconds"],float(x["end"]))+2,"text":x["text"]} for x in rows]
+        words=[{"start":float(w["start"])+2,"end":float(w["end"])+2,"text":w["text"]} for row in rows for w in row.get("words",[])]
+        if words: (job/"word-timestamps.json").write_text(json.dumps(words,ensure_ascii=False),encoding="utf-8")
         sub=job/"narration.srt";sub.write_text(srt_text(offset,plan[-2]["end"]),encoding="utf-8")
-        report["steps"]["asr"]={"seconds":round(time.monotonic()-t,3),"subtitle_offset":2,"segments":len(rows),"timeline_source":"actual ASR segments; not word-level forced alignment"}
+        report["steps"]["asr"]={"seconds":round(time.monotonic()-t,3),"subtitle_offset":2,"segments":len(rows),"word_timestamps":len(words),"timeline_source":"actual ASR segments; not word-level forced alignment"}
         report["plan"]=plan;save()
         t=time.monotonic()
         classify_plan(plan)
@@ -130,7 +138,7 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         save()
         t=time.monotonic()
         eligible,reviews=screen_assets(assets,model,topic,job)
-        report["steps"]["vision"]={"seconds":round(time.monotonic()-t,3),"reviews":reviews,"selected_indices":eligible,"scope":"topic-level sampled-frame heuristic; not per-sentence semantic match or certification"}
+        report["steps"]["vision"]={"seconds":round(time.monotonic()-t,3),"reviews":reviews,"selected_indices":eligible,"cache_hits":sum(x.get("cache_hit",False) for x in reviews),"scope":"topic-level sampled-frame heuristic; not per-sentence semantic match or certification"}
         save()
         if not eligible: raise ValueError("沒有素材通過視覺篩選；請增加相關實拍素材，不自動放寬門檻")
         intro=job/"intro.png";intro.write_bytes(brand_card(q)[1])
@@ -138,10 +146,12 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         content_count=len(plan)-2
         ordered=[(intro_video.name,intro_video.read_bytes())]+[assets[eligible[i%len(eligible)]] for i in range(content_count)]+[brand_card(q,outro=True)]
         report["steps"]["asset_order"]={"content_indices":[eligible[i%len(eligible)] for i in range(content_count)],"repeated_if_needed":True,"scope":"topic-level ranking and sequential allocation; scene labels are advisory, not exact per-scene visual matching"}
-        probe=probe_nvenc() if prefer_gpu or benchmark else {"status":"not_requested"}
+        probe=probe_nvenc() if mode!="cpu" or benchmark else {"status":"not_requested"}
         report["steps"]["nvenc_probe"]=probe;save()
         options=dict(approved=True,root=job/"renders",narration_delay=2)
-        encoder="h264_nvenc" if prefer_gpu and probe["status"]=="passed" else "libx264"
+        key=cohort(aspect,plan[-1]["end"],len(plan),sum(Path(name).suffix.lower() not in (".png",".jpg",".jpeg",".webp") for name,_ in ordered))
+        encoder,reason=choose(BASE,key,probe["status"]=="passed",mode)
+        report["steps"]["encoder_choice"]={"mode":mode,"cohort":key,"encoder":encoder,"reason":reason}
         try:
             raw,metrics=render_scenes(plan,ordered,aspect,narration,encoder=encoder,**options)
         except Exception as e:
@@ -153,6 +163,7 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
             other="libx264" if metrics["encoder"]=="h264_nvenc" else "h264_nvenc"
             try:
                 compare,other_metrics=render_scenes(plan,ordered,aspect,narration,encoder=other,**options)
+                record(BASE,key,metrics,other_metrics)
                 report["steps"]["encoder_comparison"]={"selected":metrics["encoder"],"selected_seconds":metrics["wall_seconds"],"selected_bytes":raw.stat().st_size,"comparison":other,"comparison_seconds":other_metrics["wall_seconds"],"comparison_bytes":compare.stat().st_size,"scope":"same inputs, single trial; encoders differ in quality settings, not objective image-quality equivalence"}
             except Exception as e: report["steps"]["encoder_comparison"]={"status":"failed","reason":str(e)[:300]}
         soft=mux_subtitles(raw,sub,job/"final-enterprise-soft.mp4")
@@ -162,8 +173,9 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         if expected!=actual_times or not actual_times: raise RuntimeError("輸出字幕時間軸與SRT不符")
         from chatgpt_v4_burn_subtitles import burn_subtitles
         t=time.monotonic()
-        final=burn_subtitles(soft,sub,job/"final-enterprise.mp4")
-        report["steps"]["burned_subtitles"]={"status":"passed","seconds":round(time.monotonic()-t,3),"scope":"decode and caption-zone pixel changes; glyph readability requires manual review"}
+        subtitle_stats={}
+        final=burn_subtitles(soft,sub,job/"final-enterprise.mp4",style=caption,words=words,stats=subtitle_stats)
+        report["steps"]["burned_subtitles"]={"status":"passed","seconds":round(time.monotonic()-t,3),**subtitle_stats,"scope":"decode and caption-zone pixel changes; glyph readability requires manual review"}
         report.update(status="passed",file=str(final),soft_subtitle_file=str(soft),srt_file=str(sub),wall_seconds=round(time.monotonic()-start,3),subtitle="burned-in plus separate soft-subtitle MP4 and SRT",manual_review_required=True)
         save()
         return final,report
