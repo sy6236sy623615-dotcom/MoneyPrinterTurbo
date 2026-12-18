@@ -18,7 +18,9 @@ def cues(srt):
     if not rows or any(b<=a or not t for a,b,t in rows): raise ValueError("SRT has no valid subtitle cues")
     return rows
 
-def burn_subtitles(video,srt,out,font=None):
+def burn_subtitles(video,srt,out,font=None,*,style=None,words=None,stats=None):
+    from chatgpt_v4_caption_style import settings,balanced_lines,decorate,ass_color,timed_highlights
+    q=settings(style)
     from moviepy import VideoFileClip
     from chatgpt_v4_outro import validate_decode
     video,srt,out=map(lambda x:Path(x).resolve(),(video,srt,out))
@@ -37,8 +39,13 @@ def burn_subtitles(video,srt,out,font=None):
         ticks=round(s*100)
         h,ticks=divmod(ticks,360000);m,ticks=divmod(ticks,6000);s,ticks=divmod(ticks,100)
         return f"{h}:{m:02}:{s:02}.{ticks:02}"
-    size=max(28,round(min(w,h)*.048))
-    margin=round(h*.15); side=round(w*.07)
+    size=max(24,round(min(w,h)*q["size"]/1080))
+    margin=round(h*(100-q["position"])/100); side=round(w*.07)
+    measure=ImageFont.truetype(str(chosen),size=size).getlength
+    primary=ass_color(q["text_color"]); box=ass_color("#10151C",round(255*(100-q["background_opacity"])/100))
+    border=3 if q["background"] else 1
+    outline=box if q["background"] else "&H00101010"
+    stroke=round(size*.15) if q["background"] else max(2,round(size*.055))
     header=f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {w}
@@ -48,18 +55,31 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{family},{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H70000000,-1,0,0,0,100,100,0,0,1,3,1,2,{side},{side},{margin},1
+Style: Default,{family},{size},{primary},{primary},{outline},&H00000000,-1,0,0,0,100,100,0,0,{border},{stroke},0,2,{side},{side},{margin},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    lines=[]
-    import textwrap
-    chars=max(10,int((w-2*side)/size))
-    for a,b,t in rows:
-        t=t.replace("\\","＼").replace("{","｛").replace("}","｝")
-        t=r"\N".join(part for line in t.splitlines() for part in textwrap.wrap(line,width=chars) if part)
+    lines=[];total_words=0
+    def event(a,b,t):
+        if ass_time(a)==ass_time(b): return
         lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,,0,0,0,,{t}")
+    for a,b,t in rows:
+        layout=balanced_lines(t,measure,(w-2*side)*.94)
+        if len(layout)*size*1.5>h*.35:
+            raise ValueError("字幕過長，請拆成短句或調小字級")
+        if q["animation"]=="word" and words:
+            active=timed_highlights(t,[x for x in words if float(x["end"])>a and float(x["start"])<b],a,b)
+            previous=a
+            for x,y,i,j in active:
+                if x>previous: event(previous,x,decorate(layout,q))
+                event(x,y,decorate(layout,q,(i,j)));previous=y;total_words+=1
+            if previous<b: event(previous,b,decorate(layout,q))
+        else:
+            prefix=r"{\fad(100,100)}" if q["animation"]=="fade" and b-a>.35 else ""
+            event(a,b,prefix+decorate(layout,q))
+    if stats is not None: stats.update(word_events=total_words,animation=q["animation"],cue_count=len(rows))
+    if q["animation"]=="word" and not total_words: raise ValueError("逐詞字幕缺少有效 Whisper 時間戳；請重新辨識或選擇淡入樣式")
     temp=out.with_name(out.stem+".tmp.mp4")
     try:
         with tempfile.TemporaryDirectory(prefix="mpt-burn-") as d:
@@ -77,7 +97,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         a,b,_=max(rows,key=lambda x:x[1]-x[0])
         midpoint=(a+b)/2
         def frame(p):
-            raw=subprocess.check_output([get_ffmpeg_exe(),"-v","error","-ss",str(midpoint),"-i",str(p),"-frames:v","1","-vf",f"crop={w}:{h//2}:0:{h//2},format=gray","-f","rawvideo","-"],timeout=30)
+            raw=subprocess.check_output([get_ffmpeg_exe(),"-v","error","-ss",str(midpoint),"-i",str(p),"-frames:v","1","-vf",f"crop={w}:{h//2}:0:{max(0,min(h-h//2,round(h*q['position']/100)-h//2))},format=gray","-f","rawvideo","-"],timeout=30)
             return np.frombuffer(raw,dtype=np.uint8).astype(np.int16)
         before,after=frame(video),frame(temp)
         if before.size!=after.size or np.count_nonzero(np.abs(before-after)>40)<100: raise RuntimeError("Caption-zone pixel change check failed")
