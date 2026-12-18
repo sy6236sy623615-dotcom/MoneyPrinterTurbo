@@ -32,8 +32,8 @@ def main():
     except ValueError: pass
     else: raise AssertionError("Invalid narration accepted")
     assert count("建築，安全。")==4
-    assert queries_for("防火捲門產品")[:1]==["industrial rolling shutter"]
-    with patch("chatgpt_stage4_ai.stock_search",return_value=[{"id":"1"},{"id":"1"}]):
+    assert queries_for("防火捲門產品")[:1]==["industrial roller shutter"]
+    with patch("chatgpt_stage4_ai.stock_search",return_value=[{"id":"1","tags":"roller shutter, steel door"},{"id":"1","tags":"roller shutter"},{"id":"2","tags":"excavator, quarry"}]):
         assert len(match_stock("Pixabay","test","防火捲門"))==1
     print("PASS: input and stock matching regression (mocked; not live stock API)",flush=True)
     ui=AppTest.from_file(str(ROOT/"scripts"/"chatgpt_stage4_ui.py"),default_timeout=60).run()
