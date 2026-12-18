@@ -1,4 +1,5 @@
 # Local job runner: file selection and explicit consent, no remote service.
+param([switch]$Verify)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $base=Join-Path $env:LOCALAPPDATA 'MPT-ChatGPT'
@@ -27,8 +28,19 @@ try {
     $argv=@('-X','utf8','scripts/chatgpt_stage4_cli.py','--request',$job.FileName)
     foreach ($asset in $assets.FileNames) { $argv+=@('--material',$asset) }
     $argv+='--approve'
-    & $python @argv
-    if ($LASTEXITCODE -ne 0) { throw 'Local render failed; review console and render.log' }
+    if ($Verify) {
+        $result=$null
+        & $python @argv | ForEach-Object {
+            Write-Host $_
+            try { $event=$_ | ConvertFrom-Json -ErrorAction Stop; if ($event.status -eq 'passed' -and $event.file) { $result=$event.file } } catch {}
+        }
+        if ($LASTEXITCODE -ne 0 -or !$result) { throw 'Local render failed; review console and render.log' }
+        & $python -X utf8 scripts/chatgpt_v4_remaining.py product --video $result
+        if ($LASTEXITCODE -ne 0) { throw 'Product decode acceptance failed' }
+    } else {
+        & $python @argv
+        if ($LASTEXITCODE -ne 0) { throw 'Local render failed; review console and render.log' }
+    }
     Write-Host 'PASS: local task completed; output path above.'
 } finally {
     Pop-Location
