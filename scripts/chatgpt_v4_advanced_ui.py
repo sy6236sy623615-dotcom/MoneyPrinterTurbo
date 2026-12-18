@@ -28,7 +28,26 @@ def advanced(base,script,history):
                 identity=own[idx]["id"]
             else: st.info("請先在下方建立私人聲音參考並啟動本機 GPT-SoVITS。")
         aspect_full=st.selectbox("影片比例",["9:16","16:9","1:1"],key="full_aspect")
-        gpu=st.checkbox("優先使用 NVIDIA NVENC",value=True,key="full_gpu")
+        encoder_mode=st.selectbox("影片編碼方式",["auto","cpu","gpu"],format_func=lambda x:{"auto":"智慧選擇（依實測紀錄）","cpu":"CPU","gpu":"NVIDIA GPU 優先"}[x],key="full_encoder_mode")
+        with st.expander("專業字幕樣式"):
+            from chatgpt_v4_caption_style import DEFAULT
+            size=st.slider("字幕字級（1080P 基準）",40,84,DEFAULT["size"],key="full_caption_size")
+            pos=st.slider("字幕位置（畫面高度 %）",55,90,DEFAULT["position"],key="full_caption_pos")
+            col1,col2=st.columns(2)
+            with col1: color=st.color_picker("字幕顏色",DEFAULT["text_color"],key="full_caption_color")
+            with col2: highlight=st.color_picker("重點字顏色",DEFAULT["highlight_color"],key="full_caption_highlight")
+            background=st.checkbox("半透明深色字幕背景",value=True,key="full_caption_bg")
+            opacity=st.slider("背景不透明度 %",0,100,72,key="full_caption_opacity")
+            anim=st.selectbox("字幕動畫",["fade","none","word"],format_func=lambda x:{"fade":"淡入淡出","none":"靜態","word":"Whisper 詞級同步高亮"}[x],key="full_caption_anim")
+            keys=st.text_input("重點詞（用逗號分隔）",",".join(DEFAULT["keywords"]),key="full_caption_keys")
+            caption_style=dict(size=size,position=pos,text_color=color,highlight_color=highlight,background=background,background_opacity=opacity,animation=anim,keywords=[k.strip() for k in keys.replace("，",",").split(",") if k.strip()])
+            st.caption("中文採 Whisper 詞級實測時間戳，不保證每個中文字都有獨立時間。")
+        if st.checkbox("確認清除本機視覺辨識快取",key="clear_vision_confirm"):
+            if st.button("清除視覺快取"):
+                try:
+                    from chatgpt_v4_vision_cache import clear_cache
+                    st.success(f"已清除 {clear_cache(base)} 筆辨識快取")
+                except Exception as e: st.error(str(e))
         bench=st.checkbox("額外比較 CPU / GPU 完整剪輯編碼耗時（會多做一次渲染）",key="full_bench")
         ok=st.checkbox("確認素材、旁白均有使用權；允許本機模型自動篩選與合成",key="full_ok")
         if st.button("一鍵生成完整企業影片",disabled=not(ok and script_full.strip() and full_assets and (voice_file or identity))):
@@ -36,7 +55,7 @@ def advanced(base,script,history):
                 if sum(x.size for x in full_assets)>MAX_BYTES or len(full_assets)>8 or (voice_file and voice_file.size>25*1024*1024): raise ValueError("素材或旁白超過容量限制")
                 HISTORY.mkdir(parents=True,exist_ok=True)
                 with FileLock(str(HISTORY/".render.lock"),timeout=0):
-                    out,report=run_integrated(script_full,topic_full,[(x.name,x.getvalue()) for x in full_assets],narration=(voice_file.name,voice_file.getvalue()) if voice_file else None,profile_id=identity,aspect=aspect_full,prefer_gpu=gpu,benchmark=bench,approved=ok)
+                    out,report=run_integrated(script_full,topic_full,[(x.name,x.getvalue()) for x in full_assets],narration=(voice_file.name,voice_file.getvalue()) if voice_file else None,profile_id=identity,aspect=aspect_full,encoder_mode=encoder_mode,caption_style=caption_style,benchmark=bench,approved=ok)
                 st.session_state["full_output"]=(str(out),report)
             except Exception as e: st.error(str(e))
         if st.session_state.get("full_output"):
