@@ -53,7 +53,7 @@ def stock_search(provider,key,query):
                 files=[x for x in v.get("videos",{}).values() if min(x.get("width") or 0,x.get("height") or 0)>=480 and x.get("url")]
                 if files:
                     f=min(files,key=lambda x:abs(x["width"]*x["height"]-720*1280))
-                    rows.append({"id":str(v["id"]),"url":f["url"],"page":v.get("pageURL",""),"credit":v.get("user",""),"size":f'{f["width"]}×{f["height"]}'})
+                    rows.append({"id":str(v["id"]),"url":f["url"],"page":v.get("pageURL",""),"credit":v.get("user",""),"tags":v.get("tags",""),"size":f'{f["width"]}×{f["height"]}'})
             return rows
         raise ValueError("未知素材來源")
     except requests.RequestException:
