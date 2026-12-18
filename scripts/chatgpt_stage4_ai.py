@@ -46,18 +46,44 @@ def draft_script(topic,model,seconds):
         prompt+=f"\n上次未符合格式或字數。重新寫成約 {(lo+hi)//2} 字的一段完整旁白，最後加句號。"
     raise ValueError("三次生成均未符合字數或格式，請調整主題或手動編輯；不會截斷稿件冒充通過")
 
-TERMS=(("防火捲門","industrial rolling shutter"),("防水閘門","flood barrier"),("防火","fire protection"),("防水","flood protection"),("施工","construction"),("工廠","factory"),("建築","architecture"),("維護","building maintenance"),("安全","building safety"))
+TERMS=(("防火","fire protection"),("防水","flood protection"),("工廠","factory"),("建築","architecture"),("維護","building maintenance"),("安全","building safety"),("施工","construction"))
+PRODUCT={
+    "fire":("industrial roller shutter","rolling steel door","fire shutter"),
+    "flood":("flood barrier","flood gate","flood protection gate"),
+}
+EXCLUDED=("excavator","excavation","quarry","mining","earthmoving","bulldozer","landslide","demolition","土方","採礦")
+def profile(text):
+    if "防火捲門" in text or "防火卷門" in text: return "fire"
+    if "防水閘門" in text or "防洪閘門" in text: return "flood"
+    return "general"
+
 def queries_for(text):
+    kind=profile(text)
+    if kind in PRODUCT: return list(PRODUCT[kind])
     found=[]
     for word,query in TERMS:
         if word in text and query not in found: found.append(query)
     return found[:3] or ["architecture"]
 
+def relevance(row,kind):
+    # Metadata screening, not visual recognition. Missing metadata fails closed for product searches.
+    raw=row.get("tags","")
+    tags=" ".join(str(x) for x in raw) if isinstance(raw,list) else str(raw)
+    tags=re.sub(r"[-_]+"," ",tags.lower())
+    if any(term in tags for term in EXCLUDED): return 0
+    if kind=="fire":
+        return 100 if any(term in tags for term in ("roller shutter","rolling shutter","roll up door","rolling door","fire shutter","rolling steel door","fire door")) else 0
+    if kind=="flood":
+        return 100 if any(term in tags for term in ("flood barrier","flood gate","floodgate","flood protection gate","water barrier")) else 0
+    return 60 if any(term in tags for term in ("building","architecture","factory","industrial","maintenance","interior","construction")) else 20
+
 def match_stock(provider,key,script):
-    # Keyword-based matching; not a visual-semantic classifier. No private script sent.
-    rows=[];seen=set()
+    rows=[];seen=set();kind=profile(script)
     for query in queries_for(script):
-        for row in stock_search(provider,key,query)[:3]:
-            if row["id"] not in seen:
-                rows.append({**row,"matched_query":query});seen.add(row["id"])
-    return rows[:8]
+        for row in stock_search(provider,key,query):
+            if row["id"] in seen: continue
+            seen.add(row["id"])
+            score=relevance(row,kind)
+            if score<=0: continue
+            rows.append({**row,"matched_query":query,"metadata_score":score,"visual_review":"pending","product_profile":kind})
+    return sorted(rows,key=lambda x:-x["metadata_score"])[:8]
