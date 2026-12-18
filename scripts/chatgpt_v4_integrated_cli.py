@@ -19,7 +19,7 @@ def main():
     if not a.approve: p.error("Explicit approval required")
     if not a.request.is_file() or a.request.stat().st_size>20000: p.error("Invalid request")
     q=json.loads(a.request.read_text(encoding="utf-8-sig"))
-    if not isinstance(q,dict) or set(q)!={"script","topic","aspect"} or q["topic"] not in TOPICS: p.error("Invalid request fields")
+    if not isinstance(q,dict) or not {"script","topic","aspect"}<=set(q) or set(q)-{"script","topic","aspect","caption_style","encoder_mode"} or q["topic"] not in TOPICS: p.error("Invalid request fields")
     if not 1<=len(a.material)<=8 or any(not x.is_file() or x.stat().st_size>45*1024*1024 for x in a.material) or sum(x.stat().st_size for x in a.material)>MAX_BYTES: p.error("Invalid media")
     n=None
     if a.narration:
@@ -27,6 +27,6 @@ def main():
         n=(a.narration.name,a.narration.read_bytes())
     HISTORY.mkdir(parents=True,exist_ok=True)
     with FileLock(str(HISTORY/".render.lock"),timeout=0):
-        out,report=run_integrated(q["script"],q["topic"],[(x.name,x.read_bytes()) for x in a.material],narration=n,profile_id=a.profile,aspect=q["aspect"],prefer_gpu=not a.cpu,benchmark=a.benchmark,approved=True)
+        out,report=run_integrated(q["script"],q["topic"],[(x.name,x.read_bytes()) for x in a.material],narration=n,profile_id=a.profile,aspect=q["aspect"],encoder_mode="cpu" if a.cpu else q.get("encoder_mode","auto"),caption_style=q.get("caption_style"),benchmark=a.benchmark,approved=True)
     print(json.dumps(report,ensure_ascii=False),flush=True)
 if __name__=="__main__":main()
