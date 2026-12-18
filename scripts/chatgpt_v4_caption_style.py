@@ -54,7 +54,10 @@ def decorate(lines,q,active=None):
     for line in lines:
         mask=[False]*len(line)
         if active is not None:
-            for i in range(len(line)): mask[i]=active[0]<=offset+i<active[1]
+            pos=offset
+            for i,ch in enumerate(line):
+                mask[i]=not ch.isspace() and active[0]<=pos<active[1]
+                pos+=not ch.isspace()
         elif keys:
             for key in keys:
                 for m in re.finditer(re.escape(key),line):
@@ -64,7 +67,7 @@ def decorate(lines,q,active=None):
             if on!=prev: out.append(r"{\1c"+(gold if on else primary)+"}");prev=on
             out.append(safe(ch))
         if prev: out.append(r"{\1c"+primary+"}")
-        parts.append("".join(out));offset+=len(line)
+        parts.append("".join(out));offset+=len("".join(line.split()))
     return r"\N".join(parts)
 
 def timed_highlights(text,words,start,end):
