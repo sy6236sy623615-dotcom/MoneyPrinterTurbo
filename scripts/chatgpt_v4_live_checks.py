@@ -50,5 +50,35 @@ def main():
         path,report=render_scenes(scenes,[(assets[i%len(assets)].name,assets[i%len(assets)].read_bytes()) for i in range(len(scenes))],approved=True,root=root/"renders")
         return report
     check("SCENE_RENDER",render)
+    def asr():
+        from chatgpt_v4_subtitles import transcribe_local
+        from difflib import SequenceMatcher
+        import re
+        model=BASE/"optional-ai"/"whisper-base"
+        # Only the known non-private maintenance fixture, never arbitrary production recordings.
+        candidates=[]
+        for manifest in (BASE/"v4-maintenance-acceptance").glob("*/job.json"):
+            try:
+                data=json.loads(manifest.read_text(encoding="utf-8"))
+                if data.get("status")=="passed" and data.get("settings",{}).get("script")=="這是影片接合測試，確認配音與字幕正常。":
+                    candidates.extend(manifest.parent.glob("storage/tasks/*/audio.mp3"))
+            except (ValueError,OSError): pass
+        if not candidates: raise RuntimeError("Known test speech fixture missing; use a recording in Advanced Studio")
+        start=time.monotonic()
+        srt,rows=transcribe_local(candidates[-1],model)
+        (root/"recognized.srt").write_text(srt,encoding="utf-8")
+        normalize=lambda t:re.sub(r"[^\w\u3400-\u9fff]","",t)
+        actual="".join(x["text"] for x in rows)
+        expected="這是影片接合測試，確認配音與字幕正常。"
+        score=SequenceMatcher(None,normalize(actual),normalize(expected)).ratio()
+        if score<.7: raise RuntimeError("Speech transcript similarity below 0.70: "+str(round(score,3)))
+        return {"source":"existing synthetic TTS maintenance speech, not personal recording","similarity":round(score,3),"seconds":round(time.monotonic()-start,2),"transcript":actual,"srt":str(root/"recognized.srt")}
+    check("WHISPER_LIVE",asr)
+    def voice_status():
+        import socket
+        from chatgpt_v4_voice_profile import profiles
+        with socket.create_connection(("127.0.0.1",9880),timeout=2): pass
+        return {"scope":"loopback TCP port only, not speech inference","reference_profiles":len(profiles(BASE))}
+    check("VOICE_PORT_ONLY",voice_status)
     print("REPORT "+str(root/"report.json"),flush=True)
 if __name__=="__main__":main()
