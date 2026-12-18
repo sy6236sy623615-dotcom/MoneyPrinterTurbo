@@ -15,7 +15,7 @@ st.set_page_config(page_title="MoneyPrinterTurbo PRO｜本機影片工作室",pa
 st.title("MoneyPrinterTurbo PRO｜第四階段")
 st.caption("BLACK & GOLD STUDIO  ·  繁體中文  ·  本機影片工作室")
 st.info("素材和成品保存在本機。啟用 Edge TTS 或素材搜尋時會連接外部服務，請勿傳送機密文字。Ollama 必須已在本機安裝模型。")
-edit,archive,diagnostics=st.tabs(["影片製作","影片歷史","串接驗收"])
+edit,archive,diagnostics,advanced_tab=st.tabs(["影片製作","影片歷史","串接驗收","AI 進階工作室"])
 with edit:
     with st.expander("翔越產品宣傳快速製作",expanded=False):
         st.caption("選擇產品模板後，請上傳公司實際產品照片或影片；不使用網路示意圖冒充實品。")
@@ -96,7 +96,7 @@ with edit:
         st.slider("影片速度",0.5,2.0,key="clip_speed",step=0.1)
         st.selectbox("品牌片頭",CHOICES["brand"],key="brand",format_func=lambda x:{"none":"無","sy":"翔越｜科技防災美學"}[x])
         st.selectbox("翔越企業模板",CHOICES["brand_style"],key="brand_style",format_func=lambda x:{"technology":"科技防災美學","fire":"防火捲門","flood":"防水閘門"}[x])
-        st.selectbox("企業視覺樣式",CHOICES["brand_visual"],key="brand_visual",format_func=lambda x:{"classic":"經典科技藍","premium":"進階科技光暈"}[x])
+        st.selectbox("企業視覺樣式",CHOICES["brand_visual"],key="brand_visual",format_func=lambda x:{"classic":"經典科技藍","premium":"進階科技光暈","animated":"動態光影片頭"}[x])
         st.text_input("影片標題（最多30字）",key="title",max_chars=30)
         st.checkbox("加入 2 秒翔越品牌片尾（需啟用品牌片頭）",key="brand_outro")
     with right:
@@ -228,3 +228,8 @@ with diagnostics:
             if any(row["status"] in ("skipped","failed") for row in reports):
                 st.warning("部分素材 API 尚未通過；本次成功僅代表所使用來源與影片流程。")
         except Exception: st.error("完整驗收尚未通過，請先分別驗收各項服務並查看本機 live-acceptance 紀錄")
+
+with advanced_tab:
+    from chatgpt_v4_advanced_ui import advanced
+    from chatgpt_stage4_job import BASE
+    advanced(BASE,script,history)
