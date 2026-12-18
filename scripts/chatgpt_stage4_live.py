@@ -52,7 +52,7 @@ def verify_match(provider,key,script):
                 with VideoFileClip(str(source)) as clip:
                     if min(clip.w,clip.h)<480 or clip.duration<=0 or not clip.get_frame(0).size:
                         raise ValueError("Invalid stock video")
-                    report={"provider":provider,"status":"passed","id":row["id"],"page":row["page"],"credit":row["credit"],"query":row["matched_query"],"resolution":[clip.w,clip.h],"seconds":clip.duration}
+                    report={"provider":provider,"status":"passed","id":row["id"],"page":row["page"],"credit":row["credit"],"query":row["matched_query"],"tags":row.get("tags",""),"metadata_score":row.get("metadata_score"),"visual_relevance":"pending_manual_review","resolution":[clip.w,clip.h],"seconds":clip.duration}
             return report,asset[1]
         except Exception:
             continue
