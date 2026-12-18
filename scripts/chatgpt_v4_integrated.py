@@ -1,0 +1,135 @@
+"""Approved local end-to-end enterprise video: actual ASR timing, vision screening,
+brand intro/outro, local audio, optional NVENC and soft subtitles. No cloud calls.
+"""
+import json, math, subprocess, tempfile, time
+from pathlib import Path
+from uuid import uuid4
+from imageio_ffmpeg import get_ffmpeg_exe
+from chatgpt_stage4_job import BASE, EXTS, MAX_BYTES, MUSIC, parse_job, brand_card
+from chatgpt_v4_audio import inspect_audio
+from chatgpt_v4_subtitles import transcribe_local,srt_text,mux_subtitles
+from chatgpt_v4_storyboard import visual_review,local_models,VISION_MODELS,storyboard
+from chatgpt_v4_scene_render import render_scenes
+from chatgpt_v4_intro import animate_intro
+from chatgpt_v4_voice_profile import synthesize
+
+TOPICS={"防火捲門":"fire","防水閘門":"flood","建築防護":"technology"}
+
+def timed_plan(rows,duration):
+    """Use actual ASR segments, not guessed speech lengths. Group to <=6 content shots."""
+    if not math.isfinite(duration) or not 1<=duration<=56: raise ValueError("旁白限 1–56 秒（含品牌片頭尾後最多60秒）")
+    spans=[]
+    for row in rows:
+        a,b=float(row["start"]),float(row["end"]);t=str(row["text"]).strip()
+        if not math.isfinite(a) or not math.isfinite(b): raise ValueError("Invalid ASR time")
+        a=max(0,min(duration,a));b=max(0,min(duration,b))
+        if t and b>a: spans.append({"start":a,"end":b,"text":t})
+    spans.sort(key=lambda x:x["start"])
+    if not spans: raise ValueError("語音辨識無有效文字")
+    while len(spans)>6:
+        i=min(range(len(spans)-1),key=lambda i:spans[i+1]["end"]-spans[i]["start"])
+        spans[i:i+2]=[{"start":spans[i]["start"],"end":max(spans[i]["end"],spans[i+1]["end"]),"text":spans[i]["text"]+spans[i+1]["text"]}]
+    # Snap to frames. Merge tiny shots instead of creating zero-frame intervals.
+    total=math.ceil(duration*24)
+    starts=[0];texts=[spans[0]["text"]]
+    for span in spans[1:]:
+        n=round(span["start"]*24)
+        if n-starts[-1]<12 or total-n<12:
+            texts[-1]+=span["text"]
+        else:
+            starts.append(n);texts.append(span["text"])
+    ends=starts[1:]+[total]
+    plan=[{"scene":1,"start":0,"end":2,"text":"品牌片頭","kind":"intro"}]
+    for a,b,t in zip(starts,ends,texts):
+        plan.append({"scene":len(plan)+1,"start":2+a/24,"end":2+b/24,"text":t,"kind":"content"})
+    end=plan[-1]["end"]
+    plan.append({"scene":len(plan)+1,"start":end,"end":end+2,"text":"品牌片尾","kind":"outro"})
+    return plan
+
+def probe_nvenc():
+    cmd=[get_ffmpeg_exe(),"-hide_banner","-nostdin","-loglevel","error","-f","lavfi","-i","color=black:s=1080x1920:r=24","-frames:v","4","-c:v","h264_nvenc","-preset","p4","-rc","vbr","-cq","20","-b:v","0","-f","null","-"]
+    try:
+        p=subprocess.run(cmd,capture_output=True,timeout=30)
+        return {"status":"passed" if p.returncode==0 else "unavailable","reason":p.stderr.decode("utf-8",errors="replace")[-600:]}
+    except (OSError,subprocess.TimeoutExpired) as e: return {"status":"unavailable","reason":str(e)}
+
+def screen_assets(assets,model,topic,root):
+    if model not in local_models(VISION_MODELS): raise ValueError("本機視覺模型未就緒")
+    if not 1<=len(assets)<=8 or sum(len(data) for _,data in assets)>MAX_BYTES: raise ValueError("素材限1–8份，合計150 MiB")
+    ranked=[];reports=[]
+    for i,(name,data) in enumerate(assets):
+        ext=Path(name).suffix.lower()
+        if ext not in EXTS or not data or len(data)>45*1024*1024: raise ValueError("每份辨識素材上限45 MiB，格式需支援")
+        p=root/f"candidate-{i}{ext}";p.write_bytes(data)
+        result=visual_review(p,model,topic)
+        frames=result["frames"]
+        minimum=70 if topic=="建築防護" else 80
+        # All sampled frames must clear threshold and express no uncertainty.
+        eligible=bool(frames) and all(x["score"]>=minimum and not x["uncertain"] for x in frames)
+        reports.append({"asset_index":i,"name":Path(name).name,"eligible":eligible,"result":result})
+        if eligible: ranked.append((result["score"],i))
+    ranked.sort(key=lambda x:(-x[0],x[1]))
+    return [i for _,i in ranked],reports
+
+def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="qwen2.5vl:7b",aspect="9:16",prefer_gpu=True,benchmark=False,approved=False,root=None):
+    if approved is not True: raise ValueError("確認本人聲音及所有素材使用權後才能製作")
+    if topic not in TOPICS: raise ValueError("主題不正確")
+    if bool(narration)==bool(profile_id): raise ValueError("選擇本人錄音或私人聲音設定其中一種")
+    q=parse_job(json.dumps({"script":script,"aspect":aspect,"brand":"sy","brand_style":TOPICS[topic],"brand_visual":"animated","brand_outro":True,"title":topic},ensure_ascii=False))
+    start=time.monotonic()
+    job=Path(root or BASE/"integrated-renders")/uuid4().hex;job.mkdir(parents=True)
+    report={"status":"running","scope":"local integrated render; manual review of identity, speech and visual quality required","steps":{}}
+    def save(): (job/"integrated-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    try:
+        if profile_id:
+            audio,info=synthesize(BASE,profile_id,script,consent=True)
+            narration=("own-ai-voice.wav",audio)
+        name,data=narration
+        ext=Path(name).suffix.lower()
+        if ext not in MUSIC or not 0<len(data)<=25*1024*1024: raise ValueError("旁白音檔不正確")
+        voice=job/("voice"+ext);voice.write_bytes(data)
+        info=inspect_audio(voice,max_seconds=56)
+        report["steps"]["voice"]={"source":"consented_reference_synthesis" if profile_id else "user_recording","seconds":info["seconds"]}
+        save()
+        t=time.monotonic()
+        _,rows=transcribe_local(voice,BASE/"optional-ai"/"whisper-base")
+        plan=timed_plan(rows,info["seconds"])
+        offset=[{"start":max(0,float(x["start"]))+2,"end":min(info["seconds"],float(x["end"]))+2,"text":x["text"]} for x in rows]
+        sub=job/"narration.srt";sub.write_text(srt_text(offset,plan[-2]["end"]),encoding="utf-8")
+        report["steps"]["asr"]={"seconds":round(time.monotonic()-t,3),"subtitle_offset":2,"segments":len(rows),"timeline_source":"actual ASR segments; not word-level forced alignment"}
+        report["plan"]=plan;save()
+        t=time.monotonic()
+        eligible,reviews=screen_assets(assets,model,topic,job)
+        report["steps"]["vision"]={"seconds":round(time.monotonic()-t,3),"reviews":reviews,"selected_indices":eligible,"scope":"topic-level sampled-frame heuristic; not per-sentence semantic match or certification"}
+        save()
+        if not eligible: raise ValueError("沒有素材通過視覺篩選；請增加相關實拍素材，不自動放寬門檻")
+        intro=job/"intro.png";intro.write_bytes(brand_card(q)[1])
+        intro_video=animate_intro(intro,q)
+        content_count=len(plan)-2
+        ordered=[(intro_video.name,intro_video.read_bytes())]+[assets[eligible[i%len(eligible)]] for i in range(content_count)]+[brand_card(q,outro=True)]
+        report["steps"]["asset_order"]={"content_indices":[eligible[i%len(eligible)] for i in range(content_count)],"repeated_if_needed":True}
+        probe=probe_nvenc() if prefer_gpu or benchmark else {"status":"not_requested"}
+        report["steps"]["nvenc_probe"]=probe;save()
+        options=dict(approved=True,root=job/"renders",narration_delay=2)
+        encoder="h264_nvenc" if prefer_gpu and probe["status"]=="passed" else "libx264"
+        try:
+            raw,metrics=render_scenes(plan,ordered,aspect,narration,encoder=encoder,**options)
+        except Exception as e:
+            if encoder!="h264_nvenc": raise
+            report["steps"]["gpu_fallback"]=str(e)[:300];save()
+            raw,metrics=render_scenes(plan,ordered,aspect,narration,encoder="libx264",**options)
+        report["steps"]["render"]=metrics;save()
+        if benchmark and probe["status"]=="passed":
+            other="libx264" if metrics["encoder"]=="h264_nvenc" else "h264_nvenc"
+            try:
+                compare,other_metrics=render_scenes(plan,ordered,aspect,narration,encoder=other,**options)
+                report["steps"]["encoder_comparison"]={"selected":metrics["encoder"],"selected_seconds":metrics["wall_seconds"],"selected_bytes":raw.stat().st_size,"comparison":other,"comparison_seconds":other_metrics["wall_seconds"],"comparison_bytes":compare.stat().st_size,"scope":"same inputs, single trial; encoders differ in quality settings, not objective image-quality equivalence"}
+            except Exception as e: report["steps"]["encoder_comparison"]={"status":"failed","reason":str(e)[:300]}
+        final=mux_subtitles(raw,sub,job/"final-enterprise.mp4")
+        check=subprocess.check_output([get_ffmpeg_exe(),"-v","error","-i",str(final),"-map","0:s:0","-f","srt","-"],timeout=60)
+        if not check.strip(): raise RuntimeError("輸出字幕軌遺失")
+        report.update(status="passed",file=str(final),wall_seconds=round(time.monotonic()-start,3),subtitle="soft track and separate SRT",manual_review_required=True)
+        save()
+        return final,report
+    except Exception as e:
+        report.update(status="failed",reason=str(e)[:400]);save();raise
