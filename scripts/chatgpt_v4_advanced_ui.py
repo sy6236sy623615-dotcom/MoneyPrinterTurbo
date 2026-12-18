@@ -9,6 +9,41 @@ def advanced(base,script,history):
     from chatgpt_v4_storyboard import storyboard,scene_stock,visual_review,local_models,VISION_MODELS
     from chatgpt_v4_voice_profile import create_profile,profiles,synthesize
     from chatgpt_v4_subtitles import transcribe_local,mux_subtitles
+    with st.expander("一鍵完整企業影片｜本人聲音 + AI 分鏡 + 品牌特效",expanded=True):
+        from chatgpt_v4_integrated import run_integrated,TOPICS
+        from chatgpt_stage4_job import HISTORY,MAX_BYTES
+        from filelock import FileLock
+        st.caption("使用本機已核准素材及本人旁白。自動辨識字幕、分鏡分類、主題影像篩選、動態片頭尾與 GPU 編碼測試；字幕為可切換字幕軌。")
+        topic_full=st.selectbox("完整影片主題",list(TOPICS),key="full_topic")
+        script_full=st.text_area("完整影片文案",value=script or "",max_chars=500,key="full_script")
+        full_assets=st.file_uploader("已獲授權的實際照片／影片（1–8份）",type=["jpg","jpeg","png","webp","mp4","mov","avi","mkv"],accept_multiple_files=True,key="full_assets")
+        voice_mode=st.radio("旁白來源",["本人錄音","GPT-SoVITS 私人聲音參考"],key="full_voice_mode")
+        voice_file=None;identity=None
+        if voice_mode=="本人錄音":
+            voice_file=st.file_uploader("本人旁白音檔（1–56秒）",type=["wav","mp3","m4a","aac","flac","ogg"],key="full_voice")
+        else:
+            own=profiles(base)
+            if own:
+                idx=st.selectbox("私人聲音設定",range(len(own)),format_func=lambda i:own[i]["name"],key="full_profile")
+                identity=own[idx]["id"]
+            else: st.info("請先在下方建立私人聲音參考並啟動本機 GPT-SoVITS。")
+        aspect_full=st.selectbox("影片比例",["9:16","16:9","1:1"],key="full_aspect")
+        gpu=st.checkbox("優先使用 NVIDIA NVENC",value=True,key="full_gpu")
+        bench=st.checkbox("額外比較 CPU / GPU 完整剪輯編碼耗時（會多做一次渲染）",key="full_bench")
+        ok=st.checkbox("確認素材、旁白均有使用權；允許本機模型自動篩選與合成",key="full_ok")
+        if st.button("一鍵生成完整企業影片",disabled=not(ok and script_full.strip() and full_assets and (voice_file or identity))):
+            try:
+                if sum(x.size for x in full_assets)>MAX_BYTES or len(full_assets)>8 or (voice_file and voice_file.size>25*1024*1024): raise ValueError("素材或旁白超過容量限制")
+                HISTORY.mkdir(parents=True,exist_ok=True)
+                with FileLock(str(HISTORY/".render.lock"),timeout=0):
+                    out,report=run_integrated(script_full,topic_full,[(x.name,x.getvalue()) for x in full_assets],narration=(voice_file.name,voice_file.getvalue()) if voice_file else None,profile_id=identity,aspect=aspect_full,prefer_gpu=gpu,benchmark=bench,approved=ok)
+                st.session_state["full_output"]=(str(out),report)
+            except Exception as e: st.error(str(e))
+        if st.session_state.get("full_output"):
+            out,report=st.session_state["full_output"]
+            st.json(report);st.video(out)
+            st.caption("播放軟字幕需使用支援字幕軌的播放器；另有同目錄 narration.srt。")
+    st.divider()
     st.subheader("免費備援素材｜Wikimedia Commons")
     st.caption("不需金鑰；目前支援照片。搜尋詞會傳送公開服務。個別授權、署名及修改條件需自行確認。")
     query=st.selectbox("公開素材關鍵字",["industrial roller shutter","flood barrier","industrial factory","modern architecture"])
