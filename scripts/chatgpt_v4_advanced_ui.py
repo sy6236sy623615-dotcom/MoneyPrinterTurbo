@@ -51,6 +51,28 @@ def advanced(base,script,history):
         for row in st.session_state.get("scene_matches",[]):
             st.write(row.get("page",""));st.caption(row.get("tags","")+"｜"+row.get("matched_query",""))
         st.caption("公開素材僅供候選，不能作為翔越實際產品或施工紀錄。")
+        with st.expander("依分鏡順序製作實際影片"):
+            st.caption("每段選擇一個已確認授權的素材。可加入本人旁白；目前依規劃時間輸出，並非自動逐字對時。此獨立引擎使用直切，不改動原 V4 的品牌、轉場及字幕流程。")
+            aspect=st.selectbox("分鏡影片比例",["9:16","16:9","1:1"],key="scene_aspect")
+            import hashlib
+            plan_id=hashlib.sha256(json.dumps(scenes,ensure_ascii=False,sort_keys=True).encode()).hexdigest()[:12]
+            media=[]
+            for i,s in enumerate(scenes):
+                f=st.file_uploader(f'第 {i+1} 段｜{s["start"]:.2f}–{s["end"]:.2f} 秒',type=["jpg","jpeg","png","webp","mp4","mov","avi","mkv"],key=f"scene_media_{plan_id}_{i}")
+                media.append(f)
+            voice=st.file_uploader("分鏡旁白（選用）",type=["wav","mp3","m4a","aac","flac","ogg"],key="scene_voice_"+plan_id)
+            approved=st.checkbox("確認分鏡順序、素材及旁白使用權",key="scene_approved_"+plan_id)
+            if st.button("一鍵生成分鏡影片",disabled=not(approved and all(media))):
+                try:
+                    from chatgpt_v4_scene_render import render_scenes
+                    from chatgpt_stage4_job import HISTORY,MAX_BYTES
+                    from filelock import FileLock
+                    if sum(x.size for x in media)>MAX_BYTES or (voice and voice.size>25*1024*1024): raise ValueError("素材容量超過限制")
+                    HISTORY.mkdir(parents=True,exist_ok=True)
+                    with FileLock(str(HISTORY/".render.lock"),timeout=0):
+                        out,report=render_scenes(scenes,[(x.name,x.getvalue()) for x in media],aspect,(voice.name,voice.getvalue()) if voice else None,approved=approved)
+                    st.json(report);st.video(str(out))
+                except Exception as e: st.error(str(e))
     st.divider()
     st.subheader("本機 AI 影像相關性")
     if st.button("檢查已安裝影像模型"):
