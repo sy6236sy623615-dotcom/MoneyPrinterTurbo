@@ -25,7 +25,7 @@ def frame_counts(scenes):
         counts.append(n);end=b
     return counts
 
-def render_scenes(scenes,assets,aspect="9:16",narration=None,*,approved=False,root=None,encoder="libx264",narration_delay=0):
+def render_scenes(scenes,assets,aspect="9:16",narration=None,*,approved=False,root=None,encoder="libx264",narration_delay=0,cinematic=False):
     if encoder not in ("libx264","h264_nvenc"): raise ValueError("Unsupported encoder")
     if type(narration_delay) not in (int,float) or not math.isfinite(narration_delay) or not 0<=narration_delay<=5: raise ValueError("Invalid narration delay")
     encode=["-c:v","libx264","-preset","veryfast","-crf","20","-threads","2"] if encoder=="libx264" else ["-c:v","h264_nvenc","-preset","p4","-rc","vbr","-cq","20","-b:v","0"]
@@ -47,6 +47,16 @@ def render_scenes(scenes,assets,aspect="9:16",narration=None,*,approved=False,ro
         out=job/f"scene-{i}.mp4"
         vf=f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x20282F,setsar=1,fps={FPS},format=yuv420p"
         args=["-loop","1","-framerate",str(FPS)] if suffix in (".jpg",".jpeg",".png",".webp") else ["-stream_loop","-1"]
+        if cinematic:
+            if args[0]=="-loop" and scenes[i].get("kind")=="content":
+                # Oversample before centring to reduce rounding jitter on slow moves.
+                progress=f"(1-cos(PI*on/{max(1,n-1)}))/2"
+                zoom=f"1+0.055*{progress}" if i%2 else f"1.055-0.055*{progress}"
+                vf+=f",scale=iw*2:ih*2,zoompan=z='{zoom}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={n}:s={w}x{h}:fps={FPS}"
+                # Keep the image loop so the upstream fps filter can flush a frame.
+            fade=min(6 if scenes[i].get("kind") in ("intro","outro") else 3,n//4)
+            if fade:
+                vf+=f",fade=in:s=0:n={fade},fade=out:s={n-fade}:n={fade}"
         ff([*args,"-i",str(source),"-map","0:v:0","-an","-vf",vf,"-frames:v",str(n),*encode,"-pix_fmt","yuv420p",str(out)],log)
         with VideoFileClip(str(out)) as clip:
             if (clip.w,clip.h)!=(w,h) or abs(clip.duration-n/FPS)>.06: raise RuntimeError("分鏡輸出長度錯誤")
@@ -61,7 +71,7 @@ def render_scenes(scenes,assets,aspect="9:16",narration=None,*,approved=False,ro
     with VideoFileClip(str(output)) as clip:
         if abs(clip.duration-total)>.1 or (clip.w,clip.h)!=(w,h): raise RuntimeError("成品時間或尺寸不正確")
         if narration and clip.audio is None: raise RuntimeError("旁白遺失")
-    report={"status":"passed","scope":"ordered scene render and full decode; visual quality and narration synchronization require review","seconds":total,"resolution":[w,h],"wall_seconds":round(time.monotonic()-start,3),"scene_seconds":timings,"frames_per_scene":counts,"audio":bool(narration),"encoder":encoder,"narration_delay_seconds":narration_delay,"file":str(output)}
+    report={"cinematic":cinematic,"status":"passed","scope":"ordered scene render and full decode; visual quality and narration synchronization require review","seconds":total,"resolution":[w,h],"wall_seconds":round(time.monotonic()-start,3),"scene_seconds":timings,"frames_per_scene":counts,"audio":bool(narration),"encoder":encoder,"narration_delay_seconds":narration_delay,"file":str(output)}
     if narration: report["audio_check"]=inspect_audio(output,max_seconds=61)
     (job/"scene-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     return output,report

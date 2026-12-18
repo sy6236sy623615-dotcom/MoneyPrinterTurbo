@@ -11,6 +11,7 @@ from chatgpt_v4_audio import inspect_audio
 from chatgpt_v4_subtitles import transcribe_local,srt_text,mux_subtitles
 from chatgpt_v4_storyboard import visual_review,local_models,VISION_MODELS,generate_json,INTENTS
 from chatgpt_stage3_sources import LOCAL_MODEL
+from chatgpt_v4_options import classify_rows, apply_script, choose_encoder, word_groups
 from chatgpt_stage4_ai import profile
 from chatgpt_v4_scene_render import render_scenes
 from chatgpt_v4_intro import animate_intro
@@ -53,11 +54,9 @@ def classify_plan(plan):
     rows=[{"scene":s["scene"],"text":s["text"]} for s in plan if s["kind"]=="content"]
     prompt="按旁白分鏡分類，只輸出 JSON {\"scenes\":[{\"scene\":2,\"intent\":\"product\"}]}。保留所有 scene 編號，intent 限 product, manufacture, installation, architecture, closing。不可改寫旁白。"+json.dumps(rows,ensure_ascii=False)
     result=generate_json(LOCAL_MODEL,prompt)
-    mapping={}
-    for row in result.get("scenes",[]):
-        if type(row.get("scene")) is not int or row["scene"] in mapping or row.get("intent") not in INTENTS: raise ValueError("AI 分鏡分類格式不符")
-        mapping[row["scene"]]=row["intent"]
-    if set(mapping)!={r["scene"] for r in rows}: raise ValueError("AI 分鏡分類編號不符")
+    def predict(text):
+        return generate_json(LOCAL_MODEL,'將以下旁白分類。只回傳 JSON {"intent":"product"}，intent 限 product, manufacture, installation, architecture, closing。旁白：'+text)
+    mapping=classify_rows(rows,result,predict,INTENTS)
     for s in plan:
         if s["kind"]=="content":
             s["intent"]="product" if profile(s["text"])!="general" else mapping[s["scene"]]
@@ -93,7 +92,7 @@ def screen_assets(assets,model,topic,root):
     ranked.sort(key=lambda x:(-x[0],x[1]))
     return [i for _,i in ranked],reports
 
-def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="qwen2.5vl:7b",aspect="9:16",prefer_gpu=True,benchmark=False,approved=False,root=None,caption_style=None,encoder_mode=None):
+def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="qwen2.5vl:7b",aspect="9:16",prefer_gpu=True,benchmark=False,approved=False,root=None,caption_style=None,encoder_mode=None,cinematic=False,word_limit=12,use_script=False):
     from chatgpt_v4_caption_style import settings,split_timed_cues
     from chatgpt_v4_encoder_choice import cohort,choose,record
     caption=settings(caption_style)
@@ -126,7 +125,15 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         save()
         if similarity<.65: raise ValueError("辨識旁白與影片文案差異過大，請核對音檔及文案")
         plan=timed_plan(rows,info["seconds"])
-        caption_rows=split_timed_cues(rows,info["seconds"])
+        groups=word_groups(rows,word_limit) if caption["animation"]=="word" else []
+        if groups and groups[-1]["end"]>info["seconds"]+.001:
+            groups=[]
+        matched=bool(groups and use_script and apply_script(groups,script))
+        if groups:
+            (job/"words.json").write_text(json.dumps(groups,ensure_ascii=False,indent=2),encoding="utf-8")
+        report["steps"]["captions"]={"word_groups":len(groups),"script_text":matched,
+                                      "fallback":caption["animation"]=="word" and not groups}
+        caption_rows=groups or split_timed_cues(rows,info["seconds"])
         offset=[{"start":max(0,float(x["start"]))+2,"end":min(info["seconds"],float(x["end"]))+2,"text":x["text"]} for x in caption_rows]
         words=[{"start":float(w["start"])+2,"end":float(w["end"])+2,"text":w["text"]} for row in rows for w in row.get("words",[])]
         if words: (job/"word-timestamps.json").write_text(json.dumps(words,ensure_ascii=False),encoding="utf-8")
@@ -149,9 +156,15 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         report["steps"]["asset_order"]={"content_indices":[eligible[i%len(eligible)] for i in range(content_count)],"repeated_if_needed":True,"scope":"topic-level ranking and sequential allocation; scene labels are advisory, not exact per-scene visual matching"}
         probe=probe_nvenc() if mode!="cpu" or benchmark else {"status":"not_requested"}
         report["steps"]["nvenc_probe"]=probe;save()
-        options=dict(approved=True,root=job/"renders",narration_delay=2)
+        options=dict(approved=True,root=job/"renders",narration_delay=2,cinematic=cinematic)
         key=cohort(aspect,plan[-1]["end"],len(plan),sum(Path(name).suffix.lower() not in (".png",".jpg",".jpeg",".webp") for name,_ in ordered))
+        if cinematic:
+            key+=":motion1"
         encoder,reason=choose(BASE,key,probe["status"]=="passed",mode)
+        if mode=="auto" and encoder=="h264_nvenc":
+            guarded,detail=choose_encoder(True,plan[-1]["end"],True)
+            if guarded!=encoder:
+                encoder,reason=guarded,detail
         report["steps"]["encoder_choice"]={"mode":mode,"cohort":key,"encoder":encoder,"reason":reason}
         try:
             raw,metrics=render_scenes(plan,ordered,aspect,narration,encoder=encoder,**options)

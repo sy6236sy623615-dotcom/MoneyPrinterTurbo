@@ -14,9 +14,38 @@ def advanced(base,script,history):
         from chatgpt_stage4_job import HISTORY,MAX_BYTES
         from filelock import FileLock
         st.caption("使用本機已核准素材及本人旁白。自動辨識字幕、分鏡分類、主題影像篩選、動態片頭尾與 GPU 編碼測試；預設永久顯示繁體中文字幕，另保留可切換字幕版。")
+        from chatgpt_v4_library import library_files, save_assets, completed
+        from chatgpt_stage4_job import EXTS
+        from chatgpt_v4_integrated_cli import validate_request
+        library=Path(base)/"enterprise-assets"
+        finished=Path(base)/"integrated-renders"
+        task=st.file_uploader("匯入 ChatGPT 影片任務（JSON）",type=["json"],key="full_task")
+        if task and st.button("套用任務"):
+            try:
+                if task.size>20000:
+                    raise ValueError("任務檔過大")
+                fields=validate_request(json.loads(task.getvalue().decode("utf-8-sig")))
+                for key in ("topic","aspect","script"):
+                    value=fields[key]
+                    st.session_state["full_"+key]=value
+                if "encoder_mode" in fields:
+                    st.session_state["full_encoder_mode"]=fields["encoder_mode"]
+                aliases={"text_color":"color","highlight_color":"highlight","position":"pos",
+                         "background":"bg","background_opacity":"opacity","animation":"anim","keywords":"keys"}
+                for key,value in (fields.get("caption_style") or {}).items():
+                    st.session_state["full_caption_"+aliases.get(key,key)]=",".join(value) if key=="keywords" else value
+                st.session_state["full_ok"]=False
+            except ValueError as exc:
+                st.error(str(exc))
+        st.caption('任務格式範例 {"topic":"防火捲門","aspect":"9:16","script":"請填入核准文案"}。只在本機解析，請另選素材與旁白。')
         topic_full=st.selectbox("完整影片主題",list(TOPICS),key="full_topic")
         script_full=st.text_area("完整影片文案",value=script or "",max_chars=500,key="full_script")
         full_assets=st.file_uploader("已獲授權的實際照片／影片（1–8份）",type=["jpg","jpeg","png","webp","mp4","mov","avi","mkv"],accept_multiple_files=True,key="full_assets")
+        files=library_files(library,EXTS,45*1024*1024)
+        selected=st.multiselect("翔越企業素材庫",list(files),max_selections=8,key="full_library")
+        st.caption(str(library))
+        remember=st.checkbox("製作時將本次上傳的授權素材保存到本機素材庫")
+        cinematic=st.checkbox("照片緩慢推拉與品牌淡入淡出",value=True,key="full_motion")
         voice_mode=st.radio("旁白來源",["本人錄音","GPT-SoVITS 私人聲音參考"],key="full_voice_mode")
         voice_file=None;identity=None
         if voice_mode=="本人錄音":
@@ -39,6 +68,8 @@ def advanced(base,script,history):
             background=st.checkbox("半透明深色字幕背景",value=True,key="full_caption_bg")
             opacity=st.slider("背景不透明度 %",0,100,72,key="full_caption_opacity")
             anim=st.selectbox("字幕動畫",["fade","none","word"],format_func=lambda x:{"fade":"淡入淡出","none":"靜態","word":"Whisper 詞級同步高亮"}[x],key="full_caption_anim")
+            limit=st.slider("每句目標字數",6,16,12,disabled=anim!="word")
+            use_script=st.checkbox("依文案校正同音字（限純中文等長且逐字相符達九成）",disabled=anim!="word")
             keys=st.text_input("重點詞（用逗號分隔）",",".join(DEFAULT["keywords"]),key="full_caption_keys")
             caption_style=dict(size=size,position=pos,text_color=color,highlight_color=highlight,background=background,background_opacity=opacity,animation=anim,keywords=[k.strip() for k in keys.replace("，",",").split(",") if k.strip()])
             st.caption("中文採 Whisper 詞級實測時間戳，不保證每個中文字都有獨立時間。")
@@ -50,18 +81,36 @@ def advanced(base,script,history):
                 except Exception as e: st.error(str(e))
         bench=st.checkbox("額外比較 CPU / GPU 完整剪輯編碼耗時（會多做一次渲染）",key="full_bench")
         ok=st.checkbox("確認素材、旁白均有使用權；允許本機模型自動篩選與合成",key="full_ok")
-        if st.button("一鍵生成完整企業影片",disabled=not(ok and script_full.strip() and full_assets and (voice_file or identity))):
+        if st.button("一鍵生成完整企業影片",disabled=not(ok and script_full.strip() and (full_assets or selected) and (voice_file or identity))):
             try:
-                if sum(x.size for x in full_assets)>MAX_BYTES or len(full_assets)>8 or (voice_file and voice_file.size>25*1024*1024): raise ValueError("素材或旁白超過容量限制")
+                if sum(x.size for x in full_assets)+sum(files[k].stat().st_size for k in selected)>MAX_BYTES or len(full_assets)+len(selected)>8 or (voice_file and voice_file.size>25*1024*1024): raise ValueError("素材或旁白超過容量限制")
                 HISTORY.mkdir(parents=True,exist_ok=True)
                 with FileLock(str(HISTORY/".render.lock"),timeout=0):
-                    out,report=run_integrated(script_full,topic_full,[(x.name,x.getvalue()) for x in full_assets],narration=(voice_file.name,voice_file.getvalue()) if voice_file else None,profile_id=identity,aspect=aspect_full,encoder_mode=encoder_mode,caption_style=caption_style,benchmark=bench,approved=ok)
+                    assets=[(x.name,x.getvalue()) for x in full_assets]
+                    if remember:
+                        save_assets(library,assets,EXTS)
+                    assets.extend((k,files[k].read_bytes()) for k in selected)
+                    out,report=run_integrated(script_full,topic_full,assets,cinematic=cinematic,narration=(voice_file.name,voice_file.getvalue()) if voice_file else None,profile_id=identity,aspect=aspect_full,encoder_mode=encoder_mode,benchmark=bench,approved=ok,caption_style=caption_style,word_limit=limit,use_script=use_script)
                 st.session_state["full_output"]=(str(out),report)
             except Exception as e: st.error(str(e))
         if st.session_state.get("full_output"):
             out,report=st.session_state["full_output"]
-            st.json(report);st.video(out)
+            steps=report["steps"]
+            hits=sum(item.get("cache_hit",False) for item in steps["vision"]["reviews"])
+            st.success(f"影片已儲存至 {out}")
+            st.caption(f"分鏡編碼 {steps['render']['encoder']} ｜ 辨識快取命中 {hits} 份")
+            if steps.get("captions",{}).get("fallback"):
+                st.warning("詞級時間不完整，本次沿用原始分段。")
+            st.video(out)
+            st.json(report,expanded=False)
             st.caption("本成品字幕直接顯示於畫面；另保留 final-enterprise-soft.mp4 與 narration.srt。")
+    with st.expander("企業影片歷史與成品"):
+        st.caption(str(finished))
+        movies={f"{dt:%Y-%m-%d %H:%M:%S} ・ {p.parent.name[:8]}":p for dt,p in completed(finished)}
+        choice=st.selectbox("選擇已完成影片",list(movies),index=None,placeholder="依製作日期選擇")
+        if choice:
+            st.video(str(movies[choice]))
+            st.code(str(movies[choice]))
     st.divider()
     st.subheader("免費備援素材｜Wikimedia Commons")
     st.caption("不需金鑰；目前支援照片。搜尋詞會傳送公開服務。個別授權、署名及修改條件需自行確認。")
@@ -160,6 +209,9 @@ def advanced(base,script,history):
     records=profiles(base)
     if records:
         i=st.selectbox("選擇私人聲音設定",range(len(records)),format_func=lambda i:records[i]["name"])
+        st.caption(f"本機參考音長度 {records[i].get('seconds',0):.2f} 秒。未訓練新模型。")
+        if st.checkbox("播放所選本機參考音"):
+            st.audio(str(Path(base)/"private-voice-profiles"/records[i]["id"]/"reference.wav"))
         text=st.text_area("試讀旁白",max_chars=500)
         approved=st.checkbox("確認有權合成並使用這段聲音")
         if st.button("本機 GPT-SoVITS 合成",disabled=not(text and approved)):
