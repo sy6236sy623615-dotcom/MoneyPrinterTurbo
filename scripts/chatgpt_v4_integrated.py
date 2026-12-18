@@ -1,7 +1,8 @@
 """Approved local end-to-end enterprise video: actual ASR timing, vision screening,
 brand intro/outro, local audio, optional NVENC and soft subtitles. No cloud calls.
 """
-import json, math, subprocess, tempfile, time
+import json, math, subprocess, time, re
+from difflib import SequenceMatcher
 from pathlib import Path
 from uuid import uuid4
 from imageio_ffmpeg import get_ffmpeg_exe
@@ -77,7 +78,10 @@ def screen_assets(assets,model,topic,root):
         ext=Path(name).suffix.lower()
         if ext not in EXTS or not data or len(data)>45*1024*1024: raise ValueError("每份辨識素材上限45 MiB，格式需支援")
         p=root/f"candidate-{i}{ext}";p.write_bytes(data)
-        result=visual_review(p,model,topic)
+        try:
+            result=visual_review(p,model,topic)
+        except Exception as e:
+            reports.append({"asset_index":i,"name":Path(name).name,"eligible":False,"reason":str(e)[:300]});continue
         frames=result["frames"]
         minimum=70 if topic=="建築防護" else 80
         # All sampled frames must clear threshold and express no uncertainty.
@@ -109,6 +113,12 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         save()
         t=time.monotonic()
         _,rows=transcribe_local(voice,BASE/"optional-ai"/"whisper-base")
+        normalize=lambda s: re.sub(r"[^\w\u3400-\u9fff]","",s)
+        actual="".join(str(x["text"]) for x in rows)
+        similarity=SequenceMatcher(None,normalize(script),normalize(actual)).ratio()
+        report["steps"]["script_check"]={"similarity":round(similarity,3),"threshold":.65,"scope":"ASR text similarity, not calibrated word accuracy"}
+        save()
+        if similarity<.65: raise ValueError("辨識旁白與影片文案差異過大，請核對音檔及文案")
         plan=timed_plan(rows,info["seconds"])
         offset=[{"start":max(0,float(x["start"]))+2,"end":min(info["seconds"],float(x["end"]))+2,"text":x["text"]} for x in rows]
         sub=job/"narration.srt";sub.write_text(srt_text(offset,plan[-2]["end"]),encoding="utf-8")
@@ -146,8 +156,10 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
                 report["steps"]["encoder_comparison"]={"selected":metrics["encoder"],"selected_seconds":metrics["wall_seconds"],"selected_bytes":raw.stat().st_size,"comparison":other,"comparison_seconds":other_metrics["wall_seconds"],"comparison_bytes":compare.stat().st_size,"scope":"same inputs, single trial; encoders differ in quality settings, not objective image-quality equivalence"}
             except Exception as e: report["steps"]["encoder_comparison"]={"status":"failed","reason":str(e)[:300]}
         final=mux_subtitles(raw,sub,job/"final-enterprise.mp4")
-        check=subprocess.check_output([get_ffmpeg_exe(),"-v","error","-i",str(final),"-map","0:s:0","-f","srt","-"],timeout=60)
-        if not check.strip(): raise RuntimeError("輸出字幕軌遺失")
+        check=subprocess.check_output([get_ffmpeg_exe(),"-v","error","-i",str(final),"-map","0:s:0","-f","srt","-"],timeout=60).decode("utf-8",errors="strict")
+        expected=re.findall(r"(\d\d:\d\d:\d\d,\d{3}) --> (\d\d:\d\d:\d\d,\d{3})",sub.read_text(encoding="utf-8"))
+        actual_times=re.findall(r"(\d\d:\d\d:\d\d,\d{3}) --> (\d\d:\d\d:\d\d,\d{3})",check)
+        if expected!=actual_times or not actual_times: raise RuntimeError("輸出字幕時間軸與SRT不符")
         report.update(status="passed",file=str(final),wall_seconds=round(time.monotonic()-start,3),subtitle="soft track and separate SRT",manual_review_required=True)
         save()
         return final,report
