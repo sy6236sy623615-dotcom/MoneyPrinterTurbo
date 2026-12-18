@@ -160,16 +160,8 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None):
         from moviepy import VideoFileClip
         if q["brand_outro"] and q["brand"]=="sy":
             notify("合成品牌片尾",0.93)
-            from moviepy import ImageClip, concatenate_videoclips
-            import numpy as np
-            from PIL import Image
-            outro_image=np.array(Image.open(BytesIO(brand_card(q,outro=True)[1])).convert("RGB"))
-            original=outputs[0]
-            temp=original.with_name("outro-render.mp4")
-            with VideoFileClip(str(original)) as source, ImageClip(outro_image).with_duration(2) as end:
-                with concatenate_videoclips([source,end],method="compose") as combined:
-                    combined.write_videofile(str(temp),fps=source.fps,codec="libx264",audio_codec="aac",logger=None)
-            temp.replace(original)
+            from chatgpt_v4_outro import append_outro
+            append_outro(outputs[0],brand_card(q,outro=True)[1],log)
         with VideoFileClip(str(outputs[0])) as clip:
             if (clip.w,clip.h)!=SIZES[q["aspect"]] or not clip.duration or not clip.get_frame(0).size:
                 raise RuntimeError("輸出影片尺寸或解碼檢查失敗")
