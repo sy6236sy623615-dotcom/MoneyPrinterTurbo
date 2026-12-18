@@ -108,10 +108,11 @@ def advanced(base,script,history):
                 source=Path(d)/("audio"+Path(audio.name).suffix.lower());source.write_bytes(audio.getvalue())
                 srt,_=transcribe_local(source,model_dir)
             st.session_state["advanced_srt"]=srt
+            st.session_state["editable_advanced_srt"]=srt
         except Exception as e: st.error(str(e))
     if st.session_state.get("advanced_srt"):
         srt=st.session_state["advanced_srt"]
-        st.text_area("核對或修正 SRT",value=srt,key="editable_advanced_srt",height=200)
+        st.text_area("核對或修正 SRT",key="editable_advanced_srt",height=200)
         st.download_button("下載對時字幕",st.session_state["editable_advanced_srt"].encode("utf-8"),"narration.srt","application/x-subrip")
         rows=history()
         if rows:
