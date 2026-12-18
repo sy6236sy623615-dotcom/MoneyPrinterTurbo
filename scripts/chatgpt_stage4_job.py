@@ -19,12 +19,12 @@ DEFAULTS = dict(aspect="9:16",voice=False,voice_type="female",voice_rate=1.0,
                 transition="none",motion="zoom",clip_duration=5,clip_speed=1.0,
                 fit="contain",subtitle_mode="sentence",subtitle_animation="none",
                 subtitle_position="safe_bottom",font_size=52,
-                brand="none",title="",bgm_volume=0.15,brand_outro=False,brand_style="technology",product_motion="standard")
+                brand="none",title="",bgm_volume=0.15,brand_outro=False,brand_style="technology",product_motion="standard",brand_visual="classic")
 CHOICES = dict(aspect=("9:16","16:9","1:1"),voice_type=tuple(VOICES),
                transition=TRANSITIONS,motion=("static","zoom"),fit=("cover","contain"),
                subtitle_mode=("sentence","word_by_word"),subtitle_animation=("none","pop_spring"),
                subtitle_position=("top","center","bottom","two_thirds_bottom","safe_bottom"),
-               brand=("none","sy"),brand_style=("technology","fire","flood"),product_motion=("standard","push_in","pull_out","pan_left","pan_right"))
+               brand=("none","sy"),brand_style=("technology","fire","flood"),brand_visual=("classic","premium"),product_motion=("standard","push_in","pull_out","pan_left","pan_right"))
 RANGES = dict(voice_rate=(0.7,1.3),clip_duration=(2,15),clip_speed=(0.5,2.0),
               font_size=(32,90),bgm_volume=(0.0,0.5))
 SIZES = {"9:16":(1080,1920),"16:9":(1920,1080),"1:1":(1080,1080)}
@@ -61,10 +61,22 @@ def brand_card(q, outro=False):
     from PIL import Image, ImageDraw, ImageFont
     w,h=SIZES[q["aspect"]]
     im=Image.new("RGB",(w,h),"#2B2C2C")
+    if q["brand_visual"]=="premium":
+        from PIL import ImageFilter
+        glow=Image.new("RGB",(w,h),"#101820")
+        g=ImageDraw.Draw(glow)
+        g.ellipse((-w//3,-h//4,int(w*.85),int(h*.55)),fill="#24495B")
+        g.ellipse((int(w*.55),int(h*.45),int(w*1.45),int(h*1.15)),fill="#183A4B")
+        im=glow.filter(ImageFilter.GaussianBlur(radius=max(12,min(w,h)//7)))
     d=ImageDraw.Draw(im)
     fontpath=ROOT/"resource"/"fonts"/"MicrosoftYaHeiBold.ttc"
     s=min(w,h)
     font=lambda n:ImageFont.truetype(str(fontpath),max(20,int(s*n)))
+    if q["brand_visual"]=="premium":
+        for i in range(9):
+            x=int(w*(.12+i*.095))
+            d.line((x,int(h*.12),x+int(w*.025),int(h*.15)),fill="#367188",width=2)
+        d.line((int(w*.15),int(h*.70),int(w*.85),int(h*.70)),fill="#46758A",width=2)
     for i in range(7):
         y=int(h*(.12+i*.025))
         d.line((int(w*.05),y,int(w*.20),y),fill="#254C5D",width=2)
@@ -265,12 +277,14 @@ def animate_photo(path,q):
         normalized=path.with_suffix(".motion.png")
         im.save(normalized)
     frames=q["clip_duration"]*24
-    if mode=="push_in": z=f"1.0+0.13*on/{max(1,frames-1)}"
-    elif mode=="pull_out": z=f"1.13-0.13*on/{max(1,frames-1)}"
+    t=f"(on/{max(1,frames-1)})"
+    ease=f"({t}*{t}*(3-2*{t}))"
+    if mode=="push_in": z=f"1.0+0.13*{ease}"
+    elif mode=="pull_out": z=f"1.13-0.13*{ease}"
     else: z="1.13"
     x="iw/2-iw/zoom/2"
-    if mode=="pan_left": x=f"(iw-iw/zoom)*(1-on/{max(1,frames-1)})"
-    if mode=="pan_right": x=f"(iw-iw/zoom)*on/{max(1,frames-1)}"
+    if mode=="pan_left": x=f"(iw-iw/zoom)*(1-{ease})"
+    if mode=="pan_right": x=f"(iw-iw/zoom)*{ease}"
     out=path.with_suffix(".motion.mp4")
     vf=f"zoompan=z='{z}':x='{x}':y='ih/2-ih/zoom/2':d={frames}:s={w}x{h}:fps=24"
     subprocess.run([get_ffmpeg_exe(),"-hide_banner","-loglevel","error","-y","-i",str(normalized),"-vf",vf,"-frames:v",str(frames),"-c:v","libx264","-pix_fmt","yuv420p",str(out)],check=True)
