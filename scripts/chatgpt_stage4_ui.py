@@ -168,6 +168,11 @@ with diagnostics:
     from chatgpt_live_acceptance import verify_stock
     from chatgpt_stage4_live import combined_test,verify_match
     from chatgpt_v4_offline_voice import offline_male
+    from chatgpt_v4_voice_readiness import readiness
+    from chatgpt_stage4_job import BASE
+    if st.button("GPT-SoVITS 本機硬體評估（不安裝模型）"):
+        st.json(readiness(BASE))
+        st.caption("只讀取硬體資訊；模型版本、授權、台灣口音與實際音色仍需獨立驗收。")
     from chatgpt_stage4_ai import LOCAL_MODEL
     from chatgpt_stage4_voice import diagnose_male
     if st.button("診斷台灣中文男聲（免費 Edge TTS）"):
