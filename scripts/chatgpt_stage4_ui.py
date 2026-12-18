@@ -76,14 +76,14 @@ with edit:
                 st.session_state["stock_rows"]=match_stock(provider,key,script); st.session_state["stock_provider"]=provider; st.session_state["auto_matched"]=True
                 st.caption("配對關鍵字："+ " / ".join(queries_for(script)))
             except Exception as e: st.error(str(e));st.session_state["stock_rows"]=[]
-        st.caption("自動配對為主題關鍵字搜尋，不保證素材真實呈現翔越產品；請檢查內容與授權。")
+        st.caption("自動配對先篩選主題與標籤，排除土方、採礦等素材；產品主題找不到合格標籤時不以一般工程替代。請預覽並手動選取，公開素材不是翔越實拍。")
         rows=st.session_state.get("stock_rows",[]) if st.session_state.get("stock_provider")==provider else []
         selected=[]
         for i,row in enumerate(rows):
             st.write(f'{row["credit"]}｜{row["size"]}')
-            if row.get("matched_query"): st.caption("配對關鍵字："+row["matched_query"])
+            if row.get("matched_query"): st.caption("配對關鍵字："+row["matched_query"]+"｜標籤："+str(row.get("tags",""))+"｜尚待人工確認")
             if row.get("page"): st.write(row["page"])
-            if st.checkbox("納入此素材",value=bool(st.session_state.get("auto_matched") and i<3),key=f'stock_{provider}_{i}_{row["id"]}'): selected.append(row)
+            if st.checkbox("納入此素材",value=False,key=f'stock_{provider}_{i}_{row["id"]}'): selected.append(row)
     left,right=st.columns(2)
     with left:
         st.subheader("剪輯與品牌")
@@ -109,20 +109,26 @@ with edit:
         st.slider("字幕字級",32,90,key="font_size")
         music=st.file_uploader("自行提供合法授權音樂（選用，25 MiB）",type=["mp3","wav","m4a","aac","flac","ogg"])
         st.slider("音樂音量",0.0,0.5,key="bgm_volume",step=0.05)
-    if not st.session_state["voice"]:
-        st.caption("未啟用配音時不產生自動字幕。")
+    narration=st.file_uploader("本人錄製或有權使用的旁白音檔（選用，25 MiB）",type=["mp3","wav","m4a","aac","flac","ogg"],key="own_narration")
+    if narration:
+        st.audio(narration)
+        st.info("使用本機錄音取代 Edge TTS，無須上傳錄音至語音平台。目前錄音模式不自動產生字幕，原 AI 配音及字幕功能保留。")
+        own_voice_ok=st.checkbox("我確認錄音為本人聲音或已獲授權，並同意在本機製作")
+    else:
+        own_voice_ok=True
+        if not st.session_state["voice"]: st.caption("未啟用配音時不產生自動字幕。")
     with st.expander("匯出 ChatGPT 相容影片任務"):
         exported=json.dumps({**{k:st.session_state[k] for k in DEFAULTS},"script":script},ensure_ascii=False,indent=2)
         st.code(exported,language="json")
         st.download_button("下載任務 JSON",data=exported,file_name="mpt-task.json",mime="application/json",disabled=not bool(script))
     approved=st.checkbox("我已確認腳本、素材與音樂授權、外部服務使用及設定")
-    if st.button("開始製作影片",type="primary",disabled=not approved):
+    if st.button("開始製作影片",type="primary",disabled=not (approved and own_voice_ok)):
         st.session_state.pop("video_path",None)
         try:
             q=parse_job(json.dumps({**{k:st.session_state[k] for k in DEFAULTS},"script":script},ensure_ascii=False))
             if len(files)+len(selected)>12 or not files and not selected:
                 raise ValueError("請選擇 1–12 個素材")
-            if sum(f.size for f in files)>MAX_BYTES or (music and music.size>25*1024*1024):
+            if sum(f.size for f in files)>MAX_BYTES or (music and music.size>25*1024*1024) or (narration and narration.size>25*1024*1024):
                 raise ValueError("素材或音樂超出容量限制")
             HISTORY.mkdir(parents=True,exist_ok=True)
             with FileLock(str(HISTORY/".render.lock"),timeout=0):
@@ -135,7 +141,7 @@ with edit:
                     def report(phase,fraction,elapsed,eta):
                         bar.progress(float(fraction or 0),text=phase)
                         status.caption(f"已耗時 {elapsed:.0f} 秒｜"+(f"歷史估計剩餘 {eta} 秒" if eta is not None else "剩餘時間：樣本不足或超出估計"))
-                    result=run_job(q,assets,(music.name,music.getvalue()) if music else None,progress=report)
+                    result=run_job(q,assets,(music.name,music.getvalue()) if music else None,progress=report,narration=(narration.name,narration.getvalue()) if narration else None)
             st.session_state["video_path"]=str(result)
             st.success("成品已輸出")
         except Timeout: st.error("本機已有影片生成任務")
@@ -190,15 +196,16 @@ with diagnostics:
                 _,report=verify_stock(provider,key)
                 st.success(provider+"：搜尋、下載及影片解碼通過");st.json(report)
             except Exception: st.error(provider+" 未通過，請確認金鑰、免費額度、連線或下載來源")
+    match_topic=st.selectbox("智慧配對驗收主題",["防火捲門","防水閘門","建築防護"])
     if st.button("實測 Pixabay 智慧配對（建築防護）",disabled=not bk):
         try:
-            report,video_bytes=verify_match("Pixabay",bk,"建築防護與日常維護，重視施工安全。")
+            report,video_bytes=verify_match("Pixabay",bk,match_topic)
             st.success("智慧配對、下載及影片解碼通過")
             st.json(report)
             st.video(video_bytes)
             st.caption("請人工確認素材主題相關性；此為網路公開素材，不是翔越實拍。")
         except Exception:
-            st.error("智慧配對未通過，請檢查金鑰、搜尋結果及免費額度。")
+            st.error("智慧配對未通過或沒有符合主題的素材；請使用公司實拍照片，不自動放寬產品主題。")
     agree=st.checkbox("我同意使用公開測試素材及免費 Edge TTS 進行完整影片驗收，並確認素材授權")
     if st.button("整合驗收：AI 腳本＋可用素材＋配音字幕＋品牌片尾",disabled=not agree):
         try:
