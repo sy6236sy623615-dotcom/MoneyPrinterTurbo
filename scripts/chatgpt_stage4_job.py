@@ -80,7 +80,7 @@ def brand_card(q, outro=False):
     b=BytesIO();im.save(b,format="PNG")
     return ("outro.png" if outro else "brand.png",b.getvalue())
 
-def cli_args(q, paths, music=None):
+def cli_args(q, paths, music=None, narration=None):
     cmd=[sys.executable,"-X","utf8",str(ROOT/"cli.py"),
          "--video-script",q["script"],"--video-source","local",
          "--video-materials",",".join(str(p) for p in paths),
@@ -90,18 +90,20 @@ def cli_args(q, paths, music=None):
          "--video-clip-speed",str(q["clip_speed"]),
          "--voice-name",VOICES[q["voice_type"]] if q["voice"] else "no-voice",
          "--voice-rate",str(q["voice_rate"]),"--stop-at","video",
-         "--subtitle-enabled" if q["voice"] else "--no-subtitle-enabled",
+         "--subtitle-enabled" if q["voice"] and narration is None else "--no-subtitle-enabled",
          "--subtitle-display-mode",q["subtitle_mode"],"--subtitle-animation",q["subtitle_animation"],
          "--subtitle-position","custom" if q["subtitle_position"]=="safe_bottom" else q["subtitle_position"],"--font-size",str(q["font_size"]),
          "--font-name","MicrosoftYaHeiBold.ttc","--text-fore-color","#FFFFFF","--stroke-color","#000000",
          "--stroke-width","3","--subtitle-background-enabled","--subtitle-background-color","#20282F","--rounded-subtitle-background","--bgm-type","custom" if music else "none"]
     if q["subtitle_position"]=="safe_bottom":
         cmd+=["--custom-position","80"]
+    if narration is not None:
+        cmd+=["--custom-audio-file",str(narration)]
     if music:
         cmd+=["--bgm-file",str(music),"--bgm-volume",str(q["bgm_volume"])]
     return cmd
 
-def run_job(q, assets, music=None, *, output_root=None, progress=None):
+def run_job(q, assets, music=None, *, output_root=None, progress=None, narration=None):
     started=time.monotonic()
     last_fraction=0.0
     last_phase=""
@@ -118,10 +120,22 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None):
         raise ValueError("素材格式不支援或內容為空")
     if music and (Path(music[0]).suffix.lower() not in MUSIC or not 0<len(music[1])<=25*1024*1024):
         raise ValueError("音樂須為支援的格式，且不超過 25 MiB")
+    if narration is not None and (Path(narration[0]).suffix.lower() not in MUSIC or not 0<len(narration[1])<=25*1024*1024):
+        raise ValueError("本人旁白須為支援音訊格式，且不超過 25 MiB")
     if q["brand"]=="sy":
         assets=[brand_card(q),*assets]
     job=(Path(output_root) if output_root else HISTORY)/uuid4().hex
     incoming=job/"input"; incoming.mkdir(parents=True,exist_ok=False)
+    recorded=None
+    if narration is not None:
+        from moviepy import AudioFileClip
+        import numpy as np
+        recorded=incoming/("narration"+Path(narration[0]).suffix.lower())
+        recorded.write_bytes(narration[1])
+        with AudioFileClip(str(recorded)) as clip:
+            if not 0<clip.duration<=600: raise ValueError("旁白長度需在 10 分鐘以內")
+            samples=clip.to_soundarray(fps=4000)
+            if not samples.size or not np.isfinite(samples).all() or np.max(np.abs(samples))<.001: raise ValueError("旁白沒有可用音訊")
     paths=[]
     photo_ext={".jpg",".jpeg",".png",".webp"}
     for i,(name,data) in enumerate(assets):
@@ -129,7 +143,8 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None):
         path.write_bytes(data)
         if q["product_motion"]!="standard" and path.suffix in photo_ext and not (q["brand"]=="sy" and i==0):
             notify(f"照片進階運鏡 {i+1}/{len(assets)}",0.05+0.15*(i/len(assets)))
-            path=animate_photo(path,q)
+            from chatgpt_v4_perf import cached_motion
+            path=cached_motion(path,q,animate_photo,BASE)
         paths.append(path)
     if any("," in str(p) for p in paths):
         raise ValueError("本機資料夾路徑不能包含逗號")
@@ -138,22 +153,32 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None):
         directory=job/"storage"/"bgm";directory.mkdir(parents=True)
         track=directory/("user-music"+Path(music[0]).suffix.lower())
         track.write_bytes(music[1])
-    meta={"created":datetime.now().isoformat(timespec="seconds"),"status":"rendering","title":q["title"] or q["script"][:25],"settings":q,"asset_count":len(assets),"music":bool(track)}
+    meta={"created":datetime.now().isoformat(timespec="seconds"),"status":"rendering","title":q["title"] or q["script"][:25],"settings":q,"asset_count":len(assets),"music":bool(track),"recorded_narration":bool(recorded),"engine_revision":"v4-perf-1","phase_seconds":{}}
     manifest=job/"job.json"
     def save():
         temp=job/"job.tmp";temp.write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding="utf-8");temp.replace(manifest)
     save()
+    from chatgpt_v4_perf import estimate_profile
+    eta_profile=estimate_profile(job.parent,q,len(assets),bool(recorded))
+    phase_start=time.monotonic()
+    last_label="影片引擎啟動"
     env=os.environ.copy();env.update(MPT_HOME=str(job),PYTHONUTF8="1",PYTHONIOENCODING="utf-8")
     log=job/"render.log"
     try:
         notify("影片引擎啟動",0.22)
         with log.open("wb") as out:
-            with subprocess.Popen(cli_args(q,paths,track),cwd=ROOT,env=env,stdout=out,stderr=subprocess.STDOUT) as proc:
+            with subprocess.Popen(cli_args(q,paths,track,recorded),cwd=ROOT,env=env,stdout=out,stderr=subprocess.STDOUT) as proc:
                 while proc.poll() is None:
                     phase,fraction=read_phase(log)
-                    notify(phase,fraction,estimate_eta(job.parent,q,time.monotonic()-started))
+                    now=time.monotonic()
+                    if phase!=last_label:
+                        meta["phase_seconds"][last_label]=round(now-phase_start,2)
+                        phase_start=now;last_label=phase
+                    remaining=eta_profile-time.monotonic()+started if eta_profile is not None else None
+                    notify(phase,fraction,round(remaining) if remaining is not None and remaining>0 else None)
                     time.sleep(1)
                 code=proc.returncode
+        meta["phase_seconds"][last_label]=round(time.monotonic()-phase_start,2)
         outputs=list((job/"storage"/"tasks").glob("*/final-*.mp4"))
         if code or len(outputs)!=1 or outputs[0].stat().st_size==0:
             raise RuntimeError(f"渲染未通過，請查看本機紀錄：{log}")
@@ -165,7 +190,9 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None):
         with VideoFileClip(str(outputs[0])) as clip:
             if (clip.w,clip.h)!=SIZES[q["aspect"]] or not clip.duration or not clip.get_frame(0).size:
                 raise RuntimeError("輸出影片尺寸或解碼檢查失敗")
-            if q["voice"] and (clip.audio is None or not (outputs[0].parent/"subtitle.srt").is_file()):
+            if recorded is not None and clip.audio is None:
+                raise RuntimeError("本人旁白音軌未通過檢查")
+            if q["voice"] and recorded is None and (clip.audio is None or not (outputs[0].parent/"subtitle.srt").is_file()):
                 raise RuntimeError("配音或字幕未通過檢查")
             meta.update(status="passed",wall_seconds=round(time.monotonic()-started,2),duration=clip.duration,resolution=[clip.w,clip.h],video=str(outputs[0].relative_to(job)))
         save()
