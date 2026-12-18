@@ -24,7 +24,7 @@ CHOICES = dict(aspect=("9:16","16:9","1:1"),voice_type=tuple(VOICES),
                transition=TRANSITIONS,motion=("static","zoom"),fit=("cover","contain"),
                subtitle_mode=("sentence","word_by_word"),subtitle_animation=("none","pop_spring"),
                subtitle_position=("top","center","bottom","two_thirds_bottom","safe_bottom"),
-               brand=("none","sy"),brand_style=("technology","fire","flood"),brand_visual=("classic","premium"),product_motion=("standard","push_in","pull_out","pan_left","pan_right"))
+               brand=("none","sy"),brand_style=("technology","fire","flood"),brand_visual=("classic","premium","animated"),product_motion=("standard","push_in","pull_out","pan_left","pan_right"))
 RANGES = dict(voice_rate=(0.7,1.3),clip_duration=(2,15),clip_speed=(0.5,2.0),
               font_size=(32,90),bgm_volume=(0.0,0.5))
 SIZES = {"9:16":(1080,1920),"16:9":(1920,1080),"1:1":(1080,1080)}
@@ -61,7 +61,7 @@ def brand_card(q, outro=False):
     from PIL import Image, ImageDraw, ImageFont
     w,h=SIZES[q["aspect"]]
     im=Image.new("RGB",(w,h),"#2B2C2C")
-    if q["brand_visual"]=="premium":
+    if q["brand_visual"] in ("premium","animated"):
         from PIL import ImageFilter
         glow=Image.new("RGB",(w,h),"#101820")
         g=ImageDraw.Draw(glow)
@@ -72,7 +72,7 @@ def brand_card(q, outro=False):
     fontpath=ROOT/"resource"/"fonts"/"MicrosoftYaHeiBold.ttc"
     s=min(w,h)
     font=lambda n:ImageFont.truetype(str(fontpath),max(20,int(s*n)))
-    if q["brand_visual"]=="premium":
+    if q["brand_visual"] in ("premium","animated"):
         for i in range(9):
             x=int(w*(.12+i*.095))
             d.line((x,int(h*.12),x+int(w*.025),int(h*.15)),fill="#367188",width=2)
@@ -151,7 +151,11 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None, narration
     for i,(name,data) in enumerate(assets):
         path=incoming/(str(i)+Path(name).suffix.lower())
         path.write_bytes(data)
-        if q["product_motion"]!="standard" and path.suffix in photo_ext and not (q["brand"]=="sy" and i==0):
+        if q["brand"]=="sy" and i==0 and q["brand_visual"]=="animated":
+            from chatgpt_v4_intro import animate_intro
+            from chatgpt_v4_perf import cached_motion
+            path=cached_motion(path,q,animate_intro,BASE/"intro-v1",stats=cache_stats)
+        elif q["product_motion"]!="standard" and path.suffix in photo_ext and not (q["brand"]=="sy" and i==0):
             notify(f"照片進階運鏡 {i+1}/{len(assets)}",0.05+0.15*(i/len(assets)))
             from chatgpt_v4_perf import cached_motion
             path=cached_motion(path,q,animate_photo,BASE,stats=cache_stats)
