@@ -105,7 +105,12 @@ def split_timed_cues(rows,duration,limit=26):
         if current: groups.append(current)
         if len(groups)>1 and len(compact("".join(x["text"] for x in groups[-1])).rstrip(CLOSE))<=2:
             groups[-2].extend(groups.pop())
+        split=[]
+        previous=0
         for g in groups:
-            a=max(float(row["start"]),float(g[0]["start"]),0);b=min(float(row["end"]),float(g[-1]["end"]),duration)
-            if b>a: out.append({"start":a,"end":b,"text":"".join(x["text"] for x in g)})
+            a=max(float(row["start"]),float(g[0]["start"]),previous,0);b=min(float(row["end"]),float(g[-1]["end"]),duration)
+            if not math.isfinite(a) or not math.isfinite(b) or b<=a: break
+            split.append({"start":a,"end":b,"text":"".join(x["text"] for x in g)});previous=b
+        if len(split)==len(groups): out.extend(split)
+        else: out.append({k:row[k] for k in ("start","end","text")})
     return out
