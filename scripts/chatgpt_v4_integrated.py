@@ -94,7 +94,7 @@ def screen_assets(assets,model,topic,root):
     return [i for _,i in ranked],reports
 
 def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="qwen2.5vl:7b",aspect="9:16",prefer_gpu=True,benchmark=False,approved=False,root=None,caption_style=None,encoder_mode=None):
-    from chatgpt_v4_caption_style import settings
+    from chatgpt_v4_caption_style import settings,split_timed_cues
     from chatgpt_v4_encoder_choice import cohort,choose,record
     caption=settings(caption_style)
     mode=encoder_mode or ("gpu" if prefer_gpu else "cpu")
@@ -118,7 +118,7 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         report["steps"]["voice"]={"source":"consented_reference_synthesis" if profile_id else "user_recording","seconds":info["seconds"]}
         save()
         t=time.monotonic()
-        _,rows=transcribe_local(voice,BASE/"optional-ai"/"whisper-base",word_timestamps=caption["animation"]=="word")
+        _,rows=transcribe_local(voice,BASE/"optional-ai"/"whisper-base",word_timestamps=True)
         normalize=lambda s: re.sub(r"[^\w\u3400-\u9fff]","",s)
         actual="".join(str(x["text"]) for x in rows)
         similarity=SequenceMatcher(None,normalize(script),normalize(actual)).ratio()
@@ -126,11 +126,12 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         save()
         if similarity<.65: raise ValueError("辨識旁白與影片文案差異過大，請核對音檔及文案")
         plan=timed_plan(rows,info["seconds"])
-        offset=[{"start":max(0,float(x["start"]))+2,"end":min(info["seconds"],float(x["end"]))+2,"text":x["text"]} for x in rows]
+        caption_rows=split_timed_cues(rows,info["seconds"])
+        offset=[{"start":max(0,float(x["start"]))+2,"end":min(info["seconds"],float(x["end"]))+2,"text":x["text"]} for x in caption_rows]
         words=[{"start":float(w["start"])+2,"end":float(w["end"])+2,"text":w["text"]} for row in rows for w in row.get("words",[])]
         if words: (job/"word-timestamps.json").write_text(json.dumps(words,ensure_ascii=False),encoding="utf-8")
         sub=job/"narration.srt";sub.write_text(srt_text(offset,plan[-2]["end"]),encoding="utf-8")
-        report["steps"]["asr"]={"seconds":round(time.monotonic()-t,3),"subtitle_offset":2,"segments":len(rows),"word_timestamps":len(words),"timeline_source":"actual ASR segments; not word-level forced alignment"}
+        report["steps"]["asr"]={"seconds":round(time.monotonic()-t,3),"subtitle_offset":2,"segments":len(rows),"word_timestamps":len(words),"caption_cues":len(caption_rows),"timeline_source":"actual ASR segments; not word-level forced alignment"}
         report["plan"]=plan;save()
         t=time.monotonic()
         classify_plan(plan)
