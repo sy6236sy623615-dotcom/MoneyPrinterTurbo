@@ -20,7 +20,7 @@ if ($file.PSIsContainer -or $file.Length -gt 20000 -or $file.Extension -ne '.jso
 $raw=[IO.File]::ReadAllText($file.FullName,[Text.Encoding]::UTF8)
 $q=$raw | ConvertFrom-Json
 $names=@($q.PSObject.Properties.Name)
-if ($names.Count -ne 3 -or @('script','topic','aspect' | Where-Object {$_ -notin $names}).Count -ne 0) { throw 'Invalid task fields' }
+if (@('script','topic','aspect' | Where-Object {$_ -notin $names}).Count -ne 0 -or @($names | Where-Object {$_ -notin @('script','topic','aspect','caption_style','encoder_mode')}).Count -ne 0) { throw 'Invalid task fields' }
 $d=New-Object System.Windows.Forms.OpenFileDialog
 $d.Title='Select 1-8 approved product images or videos'
 $d.Filter='Media|*.jpg;*.jpeg;*.png;*.webp;*.mp4;*.mov;*.avi;*.mkv'
