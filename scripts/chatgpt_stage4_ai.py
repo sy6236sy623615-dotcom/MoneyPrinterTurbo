@@ -72,7 +72,7 @@ def relevance(row,kind):
     tags=re.sub(r"[-_]+"," ",tags.lower())
     if any(term in tags for term in EXCLUDED): return 0
     if kind=="fire":
-        return 100 if any(term in tags for term in ("roller shutter","rolling shutter","roll up door","rolling door","fire shutter","rolling steel door","fire door")) else 0
+        return 100 if any(term in tags for term in ("roller shutter","rolling shutter","roll up door","rolling door","fire shutter","rolling steel door")) else 0
     if kind=="flood":
         return 100 if any(term in tags for term in ("flood barrier","flood gate","floodgate","flood protection gate","water barrier")) else 0
     return 60 if any(term in tags for term in ("building","architecture","factory","industrial","maintenance","interior","construction")) else 20
