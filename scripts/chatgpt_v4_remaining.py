@@ -24,7 +24,7 @@ def stock():
         return
     folder=BASE/"v4-remaining-acceptance"/uuid4().hex
     try:
-        report,video=verify_match("Pixabay",key,"建築防護與日常維護，重視施工安全。")
+        report,video=verify_match("Pixabay",key,"防火捲門")
         folder.mkdir(parents=True)
         preview=folder/"matched-stock.mp4"
         preview.write_bytes(video)
