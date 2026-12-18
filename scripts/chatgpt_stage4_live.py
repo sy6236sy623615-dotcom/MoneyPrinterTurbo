@@ -40,3 +40,20 @@ def combined_test(pexels_key="",pixabay_key="",progress=None):
     reports.insert(0,{"provider":"Ollama","status":"passed","characters":count(script),"target_seconds":15})
     (video.parent/"source-credits.json").write_text(json.dumps(reports,ensure_ascii=False,indent=2),encoding="utf-8")
     return video,reports
+
+def verify_match(provider,key,script):
+    """Live keyword matching, download, decode, attribution; no credentials returned."""
+    rows=match_stock(provider,key,script)
+    for row in rows[:5]:
+        try:
+            asset=download_stock(row)
+            with tempfile.TemporaryDirectory(prefix="mpt-match-") as directory:
+                source=Path(directory)/"stock.mp4";source.write_bytes(asset[1])
+                with VideoFileClip(str(source)) as clip:
+                    if min(clip.w,clip.h)<480 or clip.duration<=0 or not clip.get_frame(0).size:
+                        raise ValueError("Invalid stock video")
+                    report={"provider":provider,"status":"passed","id":row["id"],"page":row["page"],"credit":row["credit"],"query":row["matched_query"],"resolution":[clip.w,clip.h],"seconds":clip.duration}
+            return report,asset[1]
+        except Exception:
+            continue
+    raise RuntimeError("No keyword-matched video passed download and decode")
