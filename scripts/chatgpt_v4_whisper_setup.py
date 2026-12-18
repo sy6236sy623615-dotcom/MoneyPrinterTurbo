@@ -32,21 +32,22 @@ snapshot_download(repo_id=repo,revision=info.sha,local_dir=sys.argv[1],token=Fal
     run([str(py),"-c","from faster_whisper import WhisperModel;import sys;WhisperModel(sys.argv[1],device='cpu',compute_type='int8',local_files_only=True);print('PASS: Whisper model load (not speech recognition)')",str(model)],env)
     return {"python":str(py),"model":str(model)}
 
-def worker(path,model):
+def worker(path,model,word_timestamps=False):
     os.environ["HF_HUB_OFFLINE"]="1"
     os.environ["HF_HUB_DISABLE_TELEMETRY"]="1"
     from faster_whisper import WhisperModel
     engine=WhisperModel(str(model),device="cpu",compute_type="int8",local_files_only=True)
-    segments,_=engine.transcribe(str(path),language="zh",beam_size=3,vad_filter=True)
-    print(json.dumps([{"start":s.start,"end":s.end,"text":s.text} for s in segments],ensure_ascii=False))
+    segments,_=engine.transcribe(str(path),language="zh",beam_size=3,vad_filter=True,word_timestamps=word_timestamps)
+    print(json.dumps([{"start":s.start,"end":s.end,"text":s.text,**({"words":[{"start":w.start,"end":w.end,"text":w.word} for w in (s.words or []) if w.start is not None and w.end is not None]} if word_timestamps else {})} for s in segments],ensure_ascii=False))
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("mode",choices=["install","transcribe"])
     p.add_argument("path",type=Path)
     p.add_argument("--model",type=Path)
+    p.add_argument("--words",action="store_true")
     args=p.parse_args()
     if args.mode=="install": print(json.dumps(install_whisper(args.path),ensure_ascii=False))
     else:
         if not args.model or not args.model.is_dir(): p.error("Local model directory required")
-        worker(args.path,args.model)
+        worker(args.path,args.model,args.words)
