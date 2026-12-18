@@ -6,6 +6,7 @@ $src=Join-Path $base 'source'
 $python=Join-Path $base 'venv-runtime-noeditable\Scripts\python.exe'
 $env:PYTHONUTF8='1'
 $env:PYTHONIOENCODING='utf-8'
+[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
 $job=New-Object System.Windows.Forms.OpenFileDialog
 $job.Title='Select ChatGPT JSON task'
 $job.Filter='JSON (*.json)|*.json'
