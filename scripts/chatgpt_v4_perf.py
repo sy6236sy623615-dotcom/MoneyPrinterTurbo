@@ -10,7 +10,7 @@ from filelock import FileLock
 
 CACHE_LIMIT=512*1024*1024
 FIELDS=("aspect","fit","product_motion","clip_duration")
-ETA_FIELDS=("aspect","voice","voice_type","voice_rate","product_motion","clip_duration","clip_speed","transition","brand","brand_outro","fit")
+ETA_FIELDS=("aspect","voice","voice_type","voice_rate","product_motion","clip_duration","clip_speed","transition","brand","brand_outro","brand_visual","fit")
 def cached_motion(path,q,render,base):
     root=Path(base)/"motion-cache-v1"
     root.mkdir(parents=True,exist_ok=True)
