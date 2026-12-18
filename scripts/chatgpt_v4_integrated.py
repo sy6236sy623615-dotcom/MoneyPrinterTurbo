@@ -155,12 +155,16 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
                 compare,other_metrics=render_scenes(plan,ordered,aspect,narration,encoder=other,**options)
                 report["steps"]["encoder_comparison"]={"selected":metrics["encoder"],"selected_seconds":metrics["wall_seconds"],"selected_bytes":raw.stat().st_size,"comparison":other,"comparison_seconds":other_metrics["wall_seconds"],"comparison_bytes":compare.stat().st_size,"scope":"same inputs, single trial; encoders differ in quality settings, not objective image-quality equivalence"}
             except Exception as e: report["steps"]["encoder_comparison"]={"status":"failed","reason":str(e)[:300]}
-        final=mux_subtitles(raw,sub,job/"final-enterprise.mp4")
-        check=subprocess.check_output([get_ffmpeg_exe(),"-v","error","-i",str(final),"-map","0:s:0","-f","srt","-"],timeout=60).decode("utf-8",errors="strict")
+        soft=mux_subtitles(raw,sub,job/"final-enterprise-soft.mp4")
+        check=subprocess.check_output([get_ffmpeg_exe(),"-v","error","-i",str(soft),"-map","0:s:0","-f","srt","-"],timeout=60).decode("utf-8",errors="strict")
         expected=re.findall(r"(\d\d:\d\d:\d\d,\d{3}) --> (\d\d:\d\d:\d\d,\d{3})",sub.read_text(encoding="utf-8"))
         actual_times=re.findall(r"(\d\d:\d\d:\d\d,\d{3}) --> (\d\d:\d\d:\d\d,\d{3})",check)
         if expected!=actual_times or not actual_times: raise RuntimeError("輸出字幕時間軸與SRT不符")
-        report.update(status="passed",file=str(final),wall_seconds=round(time.monotonic()-start,3),subtitle="soft track and separate SRT",manual_review_required=True)
+        from chatgpt_v4_burn_subtitles import burn_subtitles
+        t=time.monotonic()
+        final=burn_subtitles(soft,sub,job/"final-enterprise.mp4")
+        report["steps"]["burned_subtitles"]={"status":"passed","seconds":round(time.monotonic()-t,3),"scope":"decode and caption-zone pixel changes; glyph readability requires manual review"}
+        report.update(status="passed",file=str(final),soft_subtitle_file=str(soft),srt_file=str(sub),wall_seconds=round(time.monotonic()-start,3),subtitle="burned-in plus separate soft-subtitle MP4 and SRT",manual_review_required=True)
         save()
         return final,report
     except Exception as e:
