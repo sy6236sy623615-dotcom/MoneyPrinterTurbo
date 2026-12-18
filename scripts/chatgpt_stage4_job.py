@@ -148,6 +148,7 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None, narration
             if not 0<clip.duration<=600: raise ValueError("旁白長度需在 10 分鐘以內")
             samples=clip.to_soundarray(fps=4000)
             if not samples.size or not np.isfinite(samples).all() or np.max(np.abs(samples))<.001: raise ValueError("旁白沒有可用音訊")
+    cache_stats={"hits":0,"misses":0}
     paths=[]
     photo_ext={".jpg",".jpeg",".png",".webp"}
     for i,(name,data) in enumerate(assets):
@@ -156,7 +157,7 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None, narration
         if q["product_motion"]!="standard" and path.suffix in photo_ext and not (q["brand"]=="sy" and i==0):
             notify(f"照片進階運鏡 {i+1}/{len(assets)}",0.05+0.15*(i/len(assets)))
             from chatgpt_v4_perf import cached_motion
-            path=cached_motion(path,q,animate_photo,BASE)
+            path=cached_motion(path,q,animate_photo,BASE,stats=cache_stats)
         paths.append(path)
     if any("," in str(p) for p in paths):
         raise ValueError("本機資料夾路徑不能包含逗號")
@@ -165,13 +166,14 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None, narration
         directory=job/"storage"/"bgm";directory.mkdir(parents=True)
         track=directory/("user-music"+Path(music[0]).suffix.lower())
         track.write_bytes(music[1])
-    meta={"created":datetime.now().isoformat(timespec="seconds"),"status":"rendering","title":q["title"] or q["script"][:25],"settings":q,"asset_count":len(assets),"music":bool(track),"recorded_narration":bool(recorded),"engine_revision":"v4-perf-1","phase_seconds":{}}
+    meta={"created":datetime.now().isoformat(timespec="seconds"),"status":"rendering","title":q["title"] or q["script"][:25],"settings":q,"asset_count":len(assets),"music":bool(track),"recorded_narration":bool(recorded),"engine_revision":"v4-perf-1","cache_hits":cache_stats["hits"],"cache_misses":cache_stats["misses"],"phase_seconds":{"前置處理":round(time.monotonic()-started,2)}}
     manifest=job/"job.json"
     def save():
         temp=job/"job.tmp";temp.write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding="utf-8");temp.replace(manifest)
     save()
     from chatgpt_v4_perf import estimate_profile
-    eta_profile=estimate_profile(job.parent,q,len(assets),bool(recorded))
+    eta_profile=estimate_profile(job.parent,q,len(assets),bool(recorded),cache_hits=cache_stats["hits"],music=bool(track))
+    meta["estimated_total_seconds"]=eta_profile
     phase_start=time.monotonic()
     last_label="影片引擎啟動"
     env=os.environ.copy();env.update(MPT_HOME=str(job),PYTHONUTF8="1",PYTHONIOENCODING="utf-8")
@@ -198,7 +200,9 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None, narration
         if q["brand_outro"] and q["brand"]=="sy":
             notify("合成品牌片尾",0.93)
             from chatgpt_v4_outro import append_outro
+            outro_start=time.monotonic()
             append_outro(outputs[0],brand_card(q,outro=True)[1],log)
+            meta["phase_seconds"]["合成品牌片尾"]=round(time.monotonic()-outro_start,2)
         with VideoFileClip(str(outputs[0])) as clip:
             if (clip.w,clip.h)!=SIZES[q["aspect"]] or not clip.duration or not clip.get_frame(0).size:
                 raise RuntimeError("輸出影片尺寸或解碼檢查失敗")
@@ -207,6 +211,8 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None, narration
             if q["voice"] and recorded is None and (clip.audio is None or not (outputs[0].parent/"subtitle.srt").is_file()):
                 raise RuntimeError("配音或字幕未通過檢查")
             meta.update(status="passed",wall_seconds=round(time.monotonic()-started,2),duration=clip.duration,resolution=[clip.w,clip.h],video=str(outputs[0].relative_to(job)))
+        if eta_profile is not None:
+            meta["eta_absolute_error_seconds"]=round(abs(meta["wall_seconds"]-eta_profile),2)
         save()
         notify("影片完成",1.0,0)
         return outputs[0]
