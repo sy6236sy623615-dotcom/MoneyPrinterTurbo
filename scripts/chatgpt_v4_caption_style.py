@@ -84,3 +84,28 @@ def timed_highlights(text,words,start,end):
         if b<=a: continue
         out.append((a,b,pos,pos+len(w)));cursor=pos+len(w);last=b
     return out
+
+
+def split_timed_cues(rows,duration,limit=26):
+    """Split longer segment captions at recognized word boundaries, never guess timings.
+    Preserve original segment when the words cannot reconstruct its text.
+    """
+    out=[]
+    compact=lambda s:"".join(str(s).split())
+    for row in rows:
+        words=row.get("words",[])
+        if not words or len(compact(row["text"]))<=limit or compact("".join(w["text"] for w in words))!=compact(row["text"]):
+            out.append({k:row[k] for k in ("start","end","text")});continue
+        groups=[];current=[]
+        for w in words:
+            if current and (len(compact("".join(x["text"] for x in current)+w["text"]))>limit or
+                            (len(compact("".join(x["text"] for x in current)))>=10 and current[-1]["text"].rstrip().endswith(tuple(CLOSE)))):
+                groups.append(current);current=[]
+            current.append(w)
+        if current: groups.append(current)
+        if len(groups)>1 and len(compact("".join(x["text"] for x in groups[-1])).rstrip(CLOSE))<=2:
+            groups[-2].extend(groups.pop())
+        for g in groups:
+            a=max(float(row["start"]),float(g[0]["start"]),0);b=min(float(row["end"]),float(g[-1]["end"]),duration)
+            if b>a: out.append({"start":a,"end":b,"text":"".join(x["text"] for x in g)})
+    return out
