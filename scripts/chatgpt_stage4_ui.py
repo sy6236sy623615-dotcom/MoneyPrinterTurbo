@@ -24,7 +24,7 @@ with edit:
             script_preset={
                 "防火捲門":"建築安全，從每一個細節開始。翔越防火捲門，重視設計、製作與現場施工的每一道工序。我們以專業工藝，回應不同建築空間的防護需求，讓安全與美學融入日常。翔越，與您共同打造更安心的建築環境。",
                 "防水閘門":"面對降雨與積水風險，建築防護需要提前規劃。翔越防水閘門，重視現場條件、產品設計與安裝細節。我們以專業工藝，回應不同空間的防水需求，讓日常使用與建築美學並重。翔越，為建築安全多一份用心。"}[preset]
-            q=parse_job(json.dumps(dict(script=script_preset,title=preset,aspect="9:16",voice=True,voice_type="female",brand="sy",brand_style="fire" if preset=="防火捲門" else "flood",brand_outro=True,transition="fade-in",product_motion="push_in",fit="contain",clip_duration=5),ensure_ascii=False))
+            q=parse_job(json.dumps(dict(script=script_preset,title=preset,aspect="9:16",voice=True,voice_type="female",brand="sy",brand_style="fire" if preset=="防火捲門" else "flood",brand_outro=True,brand_visual="premium",transition="fade-in",product_motion="push_in",fit="contain",clip_duration=5),ensure_ascii=False))
             for k,v in q.items(): st.session_state[k]=v
             st.session_state["stock_rows"]=[]
             st.success("已套用設定，請加入實際產品照片及確認旁白內容。")
@@ -96,6 +96,7 @@ with edit:
         st.slider("影片速度",0.5,2.0,key="clip_speed",step=0.1)
         st.selectbox("品牌片頭",CHOICES["brand"],key="brand",format_func=lambda x:{"none":"無","sy":"翔越｜科技防災美學"}[x])
         st.selectbox("翔越企業模板",CHOICES["brand_style"],key="brand_style",format_func=lambda x:{"technology":"科技防災美學","fire":"防火捲門","flood":"防水閘門"}[x])
+        st.selectbox("企業視覺樣式",CHOICES["brand_visual"],key="brand_visual",format_func=lambda x:{"classic":"經典科技藍","premium":"進階科技光暈"}[x])
         st.text_input("影片標題（最多30字）",key="title",max_chars=30)
         st.checkbox("加入 2 秒翔越品牌片尾（需啟用品牌片頭）",key="brand_outro")
     with right:
