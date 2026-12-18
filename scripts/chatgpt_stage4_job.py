@@ -140,14 +140,11 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None, narration
     incoming=job/"input"; incoming.mkdir(parents=True,exist_ok=False)
     recorded=None
     if narration is not None:
-        from moviepy import AudioFileClip
-        import numpy as np
+        from chatgpt_v4_audio import inspect_audio
         recorded=incoming/("narration"+Path(narration[0]).suffix.lower())
         recorded.write_bytes(narration[1])
-        with AudioFileClip(str(recorded)) as clip:
-            if not 0<clip.duration<=600: raise ValueError("旁白長度需在 10 分鐘以內")
-            samples=clip.to_soundarray(fps=4000)
-            if not samples.size or not np.isfinite(samples).all() or np.max(np.abs(samples))<.001: raise ValueError("旁白沒有可用音訊")
+        narration_info=inspect_audio(recorded)
+        (job/"narration-check.json").write_text(json.dumps(narration_info,ensure_ascii=False,indent=2),encoding="utf-8")
     cache_stats={"hits":0,"misses":0}
     paths=[]
     photo_ext={".jpg",".jpeg",".png",".webp"}
@@ -211,6 +208,8 @@ def run_job(q, assets, music=None, *, output_root=None, progress=None, narration
             if q["voice"] and recorded is None and (clip.audio is None or not (outputs[0].parent/"subtitle.srt").is_file()):
                 raise RuntimeError("配音或字幕未通過檢查")
             meta.update(status="passed",wall_seconds=round(time.monotonic()-started,2),duration=clip.duration,resolution=[clip.w,clip.h],video=str(outputs[0].relative_to(job)))
+        if recorded is not None:
+            meta["output_audio"]=inspect_audio(outputs[0],max_seconds=610)
         if eta_profile is not None:
             meta["eta_absolute_error_seconds"]=round(abs(meta["wall_seconds"]-eta_profile),2)
         save()
