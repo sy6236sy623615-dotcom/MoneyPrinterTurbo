@@ -121,7 +121,7 @@ def advanced(base,script,history):
     st.divider()
     st.subheader("本人錄音自動字幕")
     st.caption("需事先安裝 faster-whisper 套件與完整本機模型，不會自動下載。可產生 SRT，或對使用同一旁白的影片加上可切換字幕軌。")
-    model_dir=st.text_input("本機 Whisper 模型資料夾")
+    model_dir=st.text_input("本機 Whisper 模型資料夾",value=str(base/"optional-ai"/"whisper-base") if (base/"optional-ai"/"whisper-base").is_dir() else "")
     audio=st.file_uploader("本人旁白音檔",type=["wav","mp3","m4a","aac","flac","ogg"],key="asr_input")
     if st.button("本機辨識字幕",disabled=not(audio and model_dir)):
         try:
