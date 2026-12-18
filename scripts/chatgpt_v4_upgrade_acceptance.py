@@ -15,6 +15,7 @@ from chatgpt_stage4_ai import match_stock,relevance,queries_for
 from chatgpt_v4_perf import cached_motion,estimate_profile
 from chatgpt_v4_outro import validate_decode
 from chatgpt_v4_voice_readiness import readiness
+from chatgpt_v4_audio import inspect_audio
 
 def main():
     rows=[{"id":"1","tags":"excavator, quarry, construction"},{"id":"2","tags":"industrial roller shutter, steel door"},{"id":"3","tags":"architecture, factory"},{"id":"4","tags":"flood gate"}]
@@ -64,17 +65,34 @@ def main():
     wav=BytesIO()
     with wave.open(wav,"wb") as f:
         f.setnchannels(1);f.setsampwidth(2);f.setframerate(24000);f.writeframes(pcm.tobytes())
+    with tempfile.TemporaryDirectory(prefix="mpt-audio-validation-") as directory:
+        source=Path(directory)/"tone.wav"
+        source.write_bytes(wav.getvalue())
+        report=inspect_audio(source)
+        assert abs(report["seconds"]-4)<.1 and report["peak"]>.05
+        silent=Path(directory)/"silence.wav"
+        with wave.open(str(silent),"wb") as f:
+            f.setnchannels(1);f.setsampwidth(2);f.setframerate(24000);f.writeframes(bytes(24000*2))
+        corrupt=Path(directory)/"corrupt.wav";corrupt.write_bytes(b"invalid audio")
+        for invalid in (silent,corrupt):
+            try: inspect_audio(invalid)
+            except ValueError: pass
+            else: raise AssertionError("Invalid audio accepted")
+        try: inspect_audio(source,max_seconds=1)
+        except ValueError: pass
+        else: raise AssertionError("Overlong audio accepted")
+        print("AUDIO_INPUT "+json.dumps(dict(status="passed",**report,silent_rejected=True,corrupt_rejected=True,overlong_rejected=True)),flush=True)
     result=run_job(q,[("fixture.png",buf.getvalue())],output_root=BASE/"v4-upgrade-acceptance",narration=("tone.wav",wav.getvalue()))
     validate_decode(result,result.parent/"decode-check.log")
     manifest=json.loads((result.parents[3]/"job.json").read_text(encoding="utf-8"))
     assert manifest["recorded_narration"] and manifest["status"]=="passed"
     with VideoFileClip(str(result)) as clip:
         assert clip.audio is not None and (clip.w,clip.h)==(1080,1920)
-        samples=clip.audio.to_soundarray(fps=8000)
-        assert samples.size and np.isfinite(samples).all() and np.max(np.abs(samples))>.001
+    output_info=inspect_audio(result,max_seconds=610)
+    assert output_info["peak"]>.01 and output_info["seconds"]>=3.9
     render_log=(result.parents[3]/"render.log").read_text(encoding="utf-8",errors="replace")
     assert "using custom audio file" in render_log
-    print("RECORDED_AUDIO "+json.dumps(dict(status="passed",scope="synthetic local audio transport; no voice cloning or subtitle alignment",file=str(result)),ensure_ascii=False),flush=True)
+    print("RECORDED_AUDIO "+json.dumps(dict(status="passed",scope="synthetic local audio transport; no voice cloning or subtitle alignment",output_audio=output_info,file=str(result)),ensure_ascii=False),flush=True)
     print("VOICE_READINESS "+json.dumps(readiness(BASE),ensure_ascii=False),flush=True)
     print("PASS: targeted V4 upgrade baseline; live stock, actual voice and real ETA accuracy remain separate.",flush=True)
 if __name__=="__main__":
