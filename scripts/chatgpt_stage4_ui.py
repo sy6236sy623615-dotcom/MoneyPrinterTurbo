@@ -17,11 +17,26 @@ st.caption("BLACK & GOLD STUDIO  ·  繁體中文  ·  本機影片工作室")
 st.info("素材和成品保存在本機。啟用 Edge TTS 或素材搜尋時會連接外部服務，請勿傳送機密文字。Ollama 必須已在本機安裝模型。")
 edit,archive,diagnostics=st.tabs(["影片製作","影片歷史","串接驗收"])
 with edit:
+    with st.expander("翔越產品宣傳快速製作",expanded=False):
+        st.caption("選擇產品模板後，請上傳公司實際產品照片或影片；不使用網路示意圖冒充實品。")
+        preset=st.radio("產品類型",["防火捲門","防水閘門"],horizontal=True)
+        if st.button("套用約30秒企業宣傳模板"):
+            script_preset={
+                "防火捲門":"建築安全，從每一個細節開始。翔越防火捲門，重視設計、製作與現場施工的每一道工序。我們以專業工藝，回應不同建築空間的防護需求，讓安全與美學融入日常。翔越，與您共同打造更安心的建築環境。",
+                "防水閘門":"面對降雨與積水風險，建築防護需要提前規劃。翔越防水閘門，重視現場條件、產品設計與安裝細節。我們以專業工藝，回應不同空間的防水需求，讓日常使用與建築美學並重。翔越，為建築安全多一份用心。"}[preset]
+            q=parse_job(json.dumps(dict(script=script_preset,title=preset,aspect="9:16",voice=True,voice_type="female",brand="sy",brand_style="fire" if preset=="防火捲門" else "flood",brand_outro=True,transition="fade-in",product_motion="push_in",fit="contain",clip_duration=5),ensure_ascii=False))
+            for k,v in q.items(): st.session_state[k]=v
+            st.session_state["stock_rows"]=[]
+            st.success("已套用設定，請加入實際產品照片及確認旁白內容。")
     with st.expander("ChatGPT 任務匯入"):
         raw=st.text_area("貼上 JSON",placeholder='{"script":"影片旁白","aspect":"9:16","voice":false}')
+        job_file=st.file_uploader("或選擇 ChatGPT 下載的 JSON 任務檔",type=["json"],key="job_file")
         if st.button("匯入設定，不執行"):
             try:
-                for k,v in parse_job(raw).items(): st.session_state[k]=v
+                if job_file and job_file.size>20000: raise ValueError("任務檔過大")
+                source=job_file.getvalue().decode("utf-8-sig") if job_file else raw
+                for k,v in parse_job(source).items(): st.session_state[k]=v
+                st.session_state["stock_rows"]=[]
                 st.success("已匯入，請確認素材與設定")
             except (ValueError,TypeError) as e: st.error(str(e))
     with st.expander("AI 腳本｜本機 Ollama"):
@@ -97,7 +112,9 @@ with edit:
     if not st.session_state["voice"]:
         st.caption("未啟用配音時不產生自動字幕。")
     with st.expander("匯出 ChatGPT 相容影片任務"):
-        st.code(json.dumps({**{k:st.session_state[k] for k in DEFAULTS},"script":script},ensure_ascii=False,indent=2),language="json")
+        exported=json.dumps({**{k:st.session_state[k] for k in DEFAULTS},"script":script},ensure_ascii=False,indent=2)
+        st.code(exported,language="json")
+        st.download_button("下載任務 JSON",data=exported,file_name="mpt-task.json",mime="application/json",disabled=not bool(script))
     approved=st.checkbox("我已確認腳本、素材與音樂授權、外部服務使用及設定")
     if st.button("開始製作影片",type="primary",disabled=not approved):
         st.session_state.pop("video_path",None)
@@ -142,11 +159,20 @@ with archive:
 
 with diagnostics:
     from chatgpt_live_acceptance import verify_stock
-    from chatgpt_stage4_live import combined_test
+    from chatgpt_stage4_live import combined_test,verify_match
+    from chatgpt_v4_offline_voice import offline_male
     from chatgpt_stage4_ai import LOCAL_MODEL
     from chatgpt_stage4_voice import diagnose_male
     if st.button("診斷台灣中文男聲（免費 Edge TTS）"):
         st.json(diagnose_male())
+    if st.button("檢查 Windows 離線台灣男聲（不安裝新軟體）"):
+        report,wav=offline_male()
+        st.json(report)
+        if wav:
+            st.audio(wav,format="audio/wav")
+            st.caption("僅代表離線語音樣本通過；尚未接入影片字幕管線。")
+        else:
+            st.info("若未安裝符合條件的台灣男聲，仍可使用已驗收的女聲或普通話男聲。")
     st.caption("語音服務無音訊時保留未通過狀態，普通話備選不等同台灣男聲。")
     st.subheader("免費服務實際驗收")
     st.caption("下方整合驗收使用第四階段字數控制與主題配對。逐一驗證素材搜尋、下載及解碼，再進行整部影片驗收。")
@@ -164,6 +190,15 @@ with diagnostics:
                 _,report=verify_stock(provider,key)
                 st.success(provider+"：搜尋、下載及影片解碼通過");st.json(report)
             except Exception: st.error(provider+" 未通過，請確認金鑰、免費額度、連線或下載來源")
+    if st.button("實測 Pixabay 智慧配對（建築防護）",disabled=not bk):
+        try:
+            report,video_bytes=verify_match("Pixabay",bk,"建築防護與日常維護，重視施工安全。")
+            st.success("智慧配對、下載及影片解碼通過")
+            st.json(report)
+            st.video(video_bytes)
+            st.caption("請人工確認素材主題相關性；此為網路公開素材，不是翔越實拍。")
+        except Exception:
+            st.error("智慧配對未通過，請檢查金鑰、搜尋結果及免費額度。")
     agree=st.checkbox("我同意使用公開測試素材及免費 Edge TTS 進行完整影片驗收，並確認素材授權")
     if st.button("整合驗收：AI 腳本＋可用素材＋配音字幕＋品牌片尾",disabled=not agree):
         try:
