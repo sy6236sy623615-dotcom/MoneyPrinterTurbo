@@ -23,7 +23,7 @@ def srt_text(segments, duration):
     if not rows: raise ValueError("沒有可用字幕")
     return "\n".join(rows)
 
-def transcribe_local(path,model_dir):
+def transcribe_local(path,model_dir,*,word_timestamps=False):
     from chatgpt_v4_audio import inspect_audio
     from chatgpt_stage4_ai import traditional
     path=Path(path); model=Path(model_dir).expanduser().resolve()
@@ -35,14 +35,16 @@ def transcribe_local(path,model_dir):
     py=BASE/"optional-ai"/"whisper-venv"/"Scripts"/"python.exe"
     if py.is_file():
         env=os.environ.copy();env.update(HF_HUB_OFFLINE="1",PYTHONUTF8="1",PYTHONIOENCODING="utf-8")
-        result=subprocess.run([str(py),str(Path(__file__).with_name("chatgpt_v4_whisper_setup.py")),"transcribe",str(path),"--model",str(model)],env=env,capture_output=True,encoding="utf-8",timeout=900,check=True)
+        result=subprocess.run([str(py),str(Path(__file__).with_name("chatgpt_v4_whisper_setup.py")),"transcribe",str(path),"--model",str(model),*(["--words"] if word_timestamps else [])],env=env,capture_output=True,encoding="utf-8",timeout=900,check=True)
         rows=json.loads(result.stdout)
-        for row in rows: row["text"]=traditional(row["text"])
+        for row in rows:
+            row["text"]=traditional(row["text"])
+            for word in row.get("words",[]): word["text"]=traditional(word["text"])
     else:
         from faster_whisper import WhisperModel
         engine=WhisperModel(str(model),device="cpu",compute_type="int8",local_files_only=True)
-        segments,_=engine.transcribe(str(path),language="zh",beam_size=3,vad_filter=True)
-        rows=[{"start":s.start,"end":s.end,"text":traditional(s.text)} for s in segments]
+        segments,_=engine.transcribe(str(path),language="zh",beam_size=3,vad_filter=True,word_timestamps=word_timestamps)
+        rows=[{"start":s.start,"end":s.end,"text":traditional(s.text),**({"words":[{"start":w.start,"end":w.end,"text":traditional(w.word)} for w in (s.words or []) if w.start is not None and w.end is not None]} if word_timestamps else {})} for s in segments]
     return srt_text(rows,duration),rows
 
 def mux_subtitles(video,srt,out):
