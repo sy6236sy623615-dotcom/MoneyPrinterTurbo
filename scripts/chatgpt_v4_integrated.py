@@ -8,7 +8,9 @@ from imageio_ffmpeg import get_ffmpeg_exe
 from chatgpt_stage4_job import BASE, EXTS, MAX_BYTES, MUSIC, parse_job, brand_card
 from chatgpt_v4_audio import inspect_audio
 from chatgpt_v4_subtitles import transcribe_local,srt_text,mux_subtitles
-from chatgpt_v4_storyboard import visual_review,local_models,VISION_MODELS,storyboard
+from chatgpt_v4_storyboard import visual_review,local_models,VISION_MODELS,generate_json,INTENTS
+from chatgpt_stage3_sources import LOCAL_MODEL
+from chatgpt_stage4_ai import profile
 from chatgpt_v4_scene_render import render_scenes
 from chatgpt_v4_intro import animate_intro
 from chatgpt_v4_voice_profile import synthesize
@@ -44,6 +46,20 @@ def timed_plan(rows,duration):
         plan.append({"scene":len(plan)+1,"start":2+a/24,"end":2+b/24,"text":t,"kind":"content"})
     end=plan[-1]["end"]
     plan.append({"scene":len(plan)+1,"start":end,"end":end+2,"text":"品牌片尾","kind":"outro"})
+    return plan
+
+def classify_plan(plan):
+    rows=[{"scene":s["scene"],"text":s["text"]} for s in plan if s["kind"]=="content"]
+    prompt="按旁白分鏡分類，只輸出 JSON {\"scenes\":[{\"scene\":2,\"intent\":\"product\"}]}。保留所有 scene 編號，intent 限 product, manufacture, installation, architecture, closing。不可改寫旁白。"+json.dumps(rows,ensure_ascii=False)
+    result=generate_json(LOCAL_MODEL,prompt)
+    mapping={}
+    for row in result.get("scenes",[]):
+        if type(row.get("scene")) is not int or row["scene"] in mapping or row.get("intent") not in INTENTS: raise ValueError("AI 分鏡分類格式不符")
+        mapping[row["scene"]]=row["intent"]
+    if set(mapping)!={r["scene"] for r in rows}: raise ValueError("AI 分鏡分類編號不符")
+    for s in plan:
+        if s["kind"]=="content":
+            s["intent"]="product" if profile(s["text"])!="general" else mapping[s["scene"]]
     return plan
 
 def probe_nvenc():
@@ -99,6 +115,10 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         report["steps"]["asr"]={"seconds":round(time.monotonic()-t,3),"subtitle_offset":2,"segments":len(rows),"timeline_source":"actual ASR segments; not word-level forced alignment"}
         report["plan"]=plan;save()
         t=time.monotonic()
+        classify_plan(plan)
+        report["steps"]["storyboard"]={"seconds":round(time.monotonic()-t,3),"method":"local Ollama classification with ASR time boundaries"}
+        save()
+        t=time.monotonic()
         eligible,reviews=screen_assets(assets,model,topic,job)
         report["steps"]["vision"]={"seconds":round(time.monotonic()-t,3),"reviews":reviews,"selected_indices":eligible,"scope":"topic-level sampled-frame heuristic; not per-sentence semantic match or certification"}
         save()
@@ -107,7 +127,7 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         intro_video=animate_intro(intro,q)
         content_count=len(plan)-2
         ordered=[(intro_video.name,intro_video.read_bytes())]+[assets[eligible[i%len(eligible)]] for i in range(content_count)]+[brand_card(q,outro=True)]
-        report["steps"]["asset_order"]={"content_indices":[eligible[i%len(eligible)] for i in range(content_count)],"repeated_if_needed":True}
+        report["steps"]["asset_order"]={"content_indices":[eligible[i%len(eligible)] for i in range(content_count)],"repeated_if_needed":True,"scope":"topic-level ranking and sequential allocation; scene labels are advisory, not exact per-scene visual matching"}
         probe=probe_nvenc() if prefer_gpu or benchmark else {"status":"not_requested"}
         report["steps"]["nvenc_probe"]=probe;save()
         options=dict(approved=True,root=job/"renders",narration_delay=2)
