@@ -30,10 +30,19 @@ def transcribe_local(path,model_dir):
     if not model.is_dir() or not (model/"model.bin").is_file() or not (model/"config.json").is_file() or not (model/"tokenizer.json").is_file(): raise ValueError("請選擇完整本機 faster-whisper CTranslate2 模型資料夾（含 tokenizer.json）；不自動下載")
     duration=inspect_audio(path,max_seconds=610)["seconds"]
     # Local model directory only; no hub identifier or online model fallback.
-    from faster_whisper import WhisperModel
-    engine=WhisperModel(str(model),device="cpu",compute_type="int8",local_files_only=True)
-    segments,_=engine.transcribe(str(path),language="zh",beam_size=3,vad_filter=True)
-    rows=[{"start":s.start,"end":s.end,"text":traditional(s.text)} for s in segments]
+    from chatgpt_stage4_job import BASE
+    import json,os
+    py=BASE/"optional-ai"/"whisper-venv"/"Scripts"/"python.exe"
+    if py.is_file():
+        env=os.environ.copy();env.update(HF_HUB_OFFLINE="1",PYTHONUTF8="1",PYTHONIOENCODING="utf-8")
+        result=subprocess.run([str(py),str(Path(__file__).with_name("chatgpt_v4_whisper_setup.py")),"transcribe",str(path),"--model",str(model)],env=env,capture_output=True,encoding="utf-8",timeout=900,check=True)
+        rows=json.loads(result.stdout)
+        for row in rows: row["text"]=traditional(row["text"])
+    else:
+        from faster_whisper import WhisperModel
+        engine=WhisperModel(str(model),device="cpu",compute_type="int8",local_files_only=True)
+        segments,_=engine.transcribe(str(path),language="zh",beam_size=3,vad_filter=True)
+        rows=[{"start":s.start,"end":s.end,"text":traditional(s.text)} for s in segments]
     return srt_text(rows,duration),rows
 
 def mux_subtitles(video,srt,out):
