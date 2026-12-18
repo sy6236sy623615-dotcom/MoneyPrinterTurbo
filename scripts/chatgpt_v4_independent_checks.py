@@ -5,10 +5,10 @@ from uuid import uuid4
 from PIL import Image, ImageDraw
 from chatgpt_stage4_job import BASE
 from chatgpt_v4_storyboard import storyboard, local_models, VISION_MODELS, visual_review
-from chatgpt_v4_commons import search_images, download_image
+from chatgpt_v4_commons import search_images, download_image, CommonsDeferred
 from chatgpt_v4_scene_render import render_scenes
 
-def main():
+def main(commons_only=False):
     root=BASE/"v4-independent-checks"/uuid4().hex
     root.mkdir(parents=True)
     results={}
@@ -31,7 +31,7 @@ def main():
     d.rectangle((0,500,960,640),fill="#4d7045");im.save(other)
 
     # Commons tested independently; CC BY-SA previews not automatically incorporated in films.
-    attempts=[];asset=None
+    attempts=[];asset=None;deferred=False
     for query in ("industrial roller shutter","rolling shutter","modern architecture"):
         stat={"query":query,"download_errors":[]}
         attempts.append(stat)
@@ -44,10 +44,18 @@ def main():
                     credit={k:v for k,v in row.items() if k!="url"}
                     (root/"commons-credit.json").write_text(json.dumps(credit,ensure_ascii=False,indent=2),encoding="utf-8")
                     break
+                except CommonsDeferred as e:
+                    stat["deferred"]=str(e);deferred=True;break
                 except Exception as e: stat["download_errors"].append(str(e)[:200])
+        except CommonsDeferred as e:
+            stat["deferred"]=str(e);deferred=True
         except Exception as e: stat["error"]=str(e)[:200]
-        if asset: break
-    record("COMMONS_LIVE","passed" if asset else "failed",attempts=attempts,preview=str(asset) if asset else None,scope="standalone licensed image preview; relevance and license obligations require review")
+        if asset or deferred: break
+    record("COMMONS_LIVE","passed" if asset else ("deferred" if deferred else "failed"),attempts=attempts,preview=str(asset) if asset else None,scope="standalone licensed image preview; relevance and license obligations require review")
+
+    if commons_only:
+        print("REPORT "+str(root/"report.json"),flush=True)
+        return
 
     try:
         models=local_models(VISION_MODELS)
@@ -81,4 +89,8 @@ def main():
         record("SCENE_RENDER","passed",result=report,scope="technical render from AI plan and synthetic media; no public or company asset identity claimed")
     except Exception as e: record("SCENE_RENDER","failed",reason=str(e)[:400])
     print("REPORT "+str(root/"report.json"),flush=True)
-if __name__=="__main__":main()
+if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--commons-only",action="store_true",help="Do not repeat previously passed vision or render tests")
+    main(parser.parse_args().commons_only)
