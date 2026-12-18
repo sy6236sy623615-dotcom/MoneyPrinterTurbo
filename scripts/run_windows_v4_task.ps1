@@ -1,0 +1,34 @@
+# Local job runner: file selection and explicit consent, no remote service.
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$base=Join-Path $env:LOCALAPPDATA 'MPT-ChatGPT'
+$src=Join-Path $base 'source'
+$python=Join-Path $base 'venv-runtime-noeditable\Scripts\python.exe'
+$env:PYTHONUTF8='1'
+$env:PYTHONIOENCODING='utf-8'
+$job=New-Object System.Windows.Forms.OpenFileDialog
+$job.Title='Select ChatGPT JSON task'
+$job.Filter='JSON (*.json)|*.json'
+if ($job.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+if ((Get-Item -LiteralPath $job.FileName).Length -gt 20000) { throw 'JSON too large' }
+Push-Location $src
+try {
+    $preview=& $python -X utf8 -c "import sys,json;from pathlib import Path;sys.path.insert(0,'scripts');from chatgpt_stage4_job import parse_job;print(json.dumps(parse_job(Path(sys.argv[1]).read_text(encoding='utf-8-sig')),ensure_ascii=False,indent=2))" $job.FileName
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid job JSON' }
+    $assets=New-Object System.Windows.Forms.OpenFileDialog
+    $assets.Title='Select actual local product photos or videos'
+    $assets.Filter='Media|*.jpg;*.jpeg;*.png;*.webp;*.mp4;*.mov;*.avi;*.mkv'
+    $assets.Multiselect=$true
+    if ($assets.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+    if ($assets.FileNames.Count -gt 12) { throw 'Maximum 12 assets' }
+    $confirm="Task settings:" + [Environment]::NewLine + ($preview -join [Environment]::NewLine) + [Environment]::NewLine + "Files:" + [Environment]::NewLine + ($assets.FileNames -join [Environment]::NewLine) + [Environment]::NewLine + "Confirm rights and optional Edge TTS text transmission. Run locally?"
+    if ([System.Windows.Forms.MessageBox]::Show($confirm,'MoneyPrinterTurbo PRO V4','YesNo','Question') -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    $argv=@('-X','utf8','scripts/chatgpt_stage4_cli.py','--request',$job.FileName)
+    foreach ($asset in $assets.FileNames) { $argv+=@('--material',$asset) }
+    $argv+='--approve'
+    & $python @argv
+    if ($LASTEXITCODE -ne 0) { throw 'Local render failed; review console and render.log' }
+    Write-Host 'PASS: local task completed; output path above.'
+} finally {
+    Pop-Location
+}
