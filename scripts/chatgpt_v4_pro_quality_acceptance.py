@@ -47,7 +47,8 @@ def run():
         for meta in (BASE/"v4-integrated-acceptance").glob("*/integrated-report.json"):
             data=json.loads(meta.read_text(encoding="utf-8"))
             if data.get("status")=="passed" and (meta.parent/"narration.srt").is_file():
-                v=Path(data["file"])
+                v=Path(data.get("soft_subtitle_file") or data["file"])
+                if not data.get("soft_subtitle_file") and "burned" in data.get("subtitle",""): continue
                 if v.is_file() and v.resolve().is_relative_to(meta.parent.resolve()):
                     candidates.append((meta.stat().st_mtime,v,meta.parent/"narration.srt"))
         _,v,srt=max(candidates,key=lambda x:x[0])
