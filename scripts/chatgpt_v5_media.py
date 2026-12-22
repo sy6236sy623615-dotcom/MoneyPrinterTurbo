@@ -1,11 +1,8 @@
 """Local depth compositor, original procedural score and output checks."""
 import hashlib
 import json
-import re
 import subprocess
-import time
 import wave
-from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps, ImageDraw
@@ -151,8 +148,28 @@ def qa(movie, report, spec):
         raise ValueError("字幕與語音時間軸不符")
     if not all(any(a-.1<=w["start"]<=b+.1 for a,b,_ in rows) for w in words if w["text"].strip()):
         raise ValueError("有辨識詞沒有字幕")
+    # Compare text against the approved script separately from ASR timing.
     if not report["steps"]["vision"]["selected_indices"] or not spec.get("rights"):
         raise ValueError("缺少素材來源與授權")
-    return dict(frames=len(frames),flat_frames=int(flat.sum()),dimensions=list(map(int,dims)),
+    if not all(report["steps"]["vision"]["reviews"][i]["eligible"]
+               for i in report["steps"]["asset_order"]["content_indices"]):
+        raise ValueError("素材未通過篩選")
+    import re
+    def compact(value):
+        return re.sub(r"[^\w]", "",value)
+    if compact("".join(t for _,_,t in rows))!=compact(spec["script"]):
+        raise ValueError("字幕與文稿不一致，須人工複核")
+    peaks=[]
+    for a,b,_ in rows:
+        midpoint=(a+b)/2
+        def zone(path):
+            raw=ff("-ss",midpoint,"-i",path,"-frames:v",1,"-an","-vf",
+                   "scale=384:384,crop=384:200:0:184,format=gray","-f","rawvideo","-")
+            return np.frombuffer(raw,np.uint8).astype(np.int16)
+        diff=np.abs(zone(movie)-zone(report["soft_subtitle_file"]))
+        peaks.append(int(np.count_nonzero(diff>32)))
+    if min(peaks)<10:
+        raise ValueError("字幕區無明顯像素差異")
+    return dict(min_caption_pixels=min(peaks),frames=len(frames),flat_frames=int(flat.sum()),dimensions=list(map(int,dims)),
                 duration=duration,audio=audio,cues=len(rows),words=len(words),
                 scope="frame statistics, ASR timing and decoded signal; manual review required")

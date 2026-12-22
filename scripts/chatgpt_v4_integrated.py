@@ -151,6 +151,7 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         report["plan"]=plan;save()
         t=time.monotonic()
         classify_plan(plan)
+        if director: director.release(LOCAL_MODEL)
         report["steps"]["storyboard"]={"seconds":round(time.monotonic()-t,3),"method":"local Ollama classification with ASR time boundaries"}
         save()
         t=time.monotonic()

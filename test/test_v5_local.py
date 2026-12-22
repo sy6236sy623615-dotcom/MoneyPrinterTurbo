@@ -61,3 +61,35 @@ def test_stock_fallback(engine, monkeypatch, tmp_path):
     assert "fixture" not in str(record)
     with pytest.raises(ValueError):
         stock.collect("private data", {})
+
+
+def test_preserve_existing_models(engine, monkeypatch, tmp_path):
+    import chatgpt_stage3_sources as sources
+
+    director = engine.Director(tmp_path, {})
+    monkeypatch.setattr(sources, "local_session", lambda: pytest.fail("unexpected model access"))
+    director.release(sources.LOCAL_MODEL)
+    director.initial_models = {sources.LOCAL_MODEL}
+    director.release(sources.LOCAL_MODEL)
+    director.release("unknown")
+
+
+def test_technical_voice_cannot_override_user(engine, tmp_path):
+    director = engine.Director(tmp_path, {"test": False})
+    groups = [{"text": "辨識稿"}]
+    assert director.align(groups, "文案", False) is False
+    assert groups == [{"text": "辨識稿"}]
+
+
+def test_paused_eta(engine, tmp_path, monkeypatch):
+    director = engine.Director(tmp_path, {})
+    flag = tmp_path / "pause"
+    flag.touch()
+
+    def resume(_):
+        assert engine.read(tmp_path / "state.json")["eta"] == "暫停中"
+        flag.unlink()
+
+    monkeypatch.setattr(engine.time, "sleep", resume)
+    director.stage("準備", 8)
+    assert engine.read(tmp_path / "state.json")["eta"] == "估算中"

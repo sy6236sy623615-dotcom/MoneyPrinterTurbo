@@ -2,7 +2,6 @@
 import argparse
 import json
 import re
-import sys
 import time
 import traceback
 from pathlib import Path
@@ -66,18 +65,49 @@ class Director:
         self.job,self.spec=job,spec
         self.start=time.monotonic()
         self.log=[]
+        self.waited=0
+        self.initial_models=None
+
+    def snapshot_models(self):
+        from chatgpt_stage3_sources import local_session, OLLAMA
+        try:
+            with local_session() as session:
+                response=session.get(OLLAMA+"/api/ps",timeout=3,allow_redirects=False)
+                response.raise_for_status()
+                self.initial_models={m["name"] for m in response.json()["models"]}
+        except Exception:
+            self.log.append("無法確認原始模型狀態，保留服務的卸載策略")
+
+    def release(self,model):
+        if self.initial_models is None or model in self.initial_models:
+            return
+        from chatgpt_stage3_sources import local_session, OLLAMA, LOCAL_MODEL
+        if model not in {LOCAL_MODEL,"qwen2.5vl:7b"}:
+            return
+        try:
+            with local_session() as session:
+                listing=session.get(OLLAMA+"/api/ps",timeout=3,allow_redirects=False).json()["models"]
+                if any(m["name"]==model for m in listing):
+                    result=session.post(OLLAMA+"/api/generate",json={"model":model,"keep_alive":0,"stream":False},
+                                        timeout=15,allow_redirects=False)
+                    result.raise_for_status()
+                    self.log.append("釋放本機模型 "+model)
+        except Exception:
+            self.log.append("服務將自行卸載 "+model)
 
     def stage(self,status,progress):
         while True:
             paused=(self.job/"pause").exists() and progress<100
-            elapsed=round(time.monotonic()-self.start,2)
+            elapsed=round(time.monotonic()-self.start-self.waited,2)
             row=dict(status="暫停" if paused else status,progress=progress,elapsed=elapsed,
-                     eta=round(elapsed*(100-progress)/max(progress,1)))
+                     eta="暫停中" if paused else ("估算中" if progress<18 else round(elapsed*(100-progress)/progress)))
             atomic_json(self.job/"state.json",row)
             if not paused:
                 print(json.dumps(row,ensure_ascii=False),flush=True)
                 return
+            then=time.monotonic()
             time.sleep(1)
+            self.waited+=time.monotonic()-then
 
     def transcript(self,rows):
         self.stage("字幕斷句與本機分鏡",32)
@@ -101,6 +131,7 @@ class Director:
         return True
 
     def arrange(self,plan,assets,eligible,reviews,job):
+        self.release("qwen2.5vl:7b")
         self.stage("視覺索引及景深運鏡",51)
         ids=match(plan,eligible,reviews)
         index=ROOT/("demo-index" if self.spec["test"] else "index")
@@ -135,13 +166,20 @@ class Director:
         s=self.spec
         if s["voice"]:
             voice=self.job/s["voice"]
+            if voice.resolve().parent!=self.job:
+                raise ValueError("不允許外部旁白路徑")
             if digest(voice.read_bytes())!=s["audio_digest"]:
                 raise ValueError("旁白檔有變更")
         else:
             if not s["script"]:
                 s["script"]=draft(s)
                 atomic_json(self.job/"script.json",dict(script=s["script"]))
-            key=digest(json.dumps([s["profile"],s["script"]]).encode())
+            from chatgpt_v4_voice_profile import profiles
+            if not any(item["id"]==s["profile"] for item in profiles(BASE)):
+                raise ValueError("找不到有效的聲音授權設定")
+            reference=BASE/"private-voice-profiles"/s["profile"]
+            key=digest(json.dumps([s["profile"],s["script"],digest((reference/"reference.wav").read_bytes()),
+                                   digest((reference/"profile.json").read_bytes())]).encode())
             folder=ROOT/"speech"
             folder.mkdir(exist_ok=True)
             voice=folder/(key+".wav")
@@ -169,10 +207,13 @@ def execute(job):
     with FileLock(str(job/"worker.lock"),timeout=0):
         spec=read(job/"request.json")
         d=Director(job,spec)
+        (BASE/"production/jobs").mkdir(parents=True,exist_ok=True)
         try:
             d.stage("等待本機運算資源",1)
             with FileLock(str(BASE/"production/jobs/.render.lock"),timeout=1200):
+                d.waited=time.monotonic()-d.start
                 d.stage("準備本人旁白或測試音檔",8)
+                d.snapshot_models()
                 audio=d.narration()
                 assets=[]
                 for item in spec["assets"]:
@@ -210,7 +251,26 @@ if __name__=="__main__":
     group=parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--demo")
     group.add_argument("--job")
+    group.add_argument("--prompt",help="本機自然語言指令，必須另附已授權素材")
+    parser.add_argument("--approve",action="store_true")
+    parser.add_argument("--asset",action="append",type=Path)
+    parser.add_argument("--script",default="")
+    parser.add_argument("--audio",type=Path)
+    parser.add_argument("--profile")
     args=parser.parse_args()
-    job=new_job(args.demo,demo=True) if args.demo else JOBS/args.job
+    if args.prompt:
+        if not args.approve or not args.asset or len(args.asset)>8 or bool(args.profile)==bool(args.audio):
+            parser.error("需確認權利、提供 1–8 份素材及一種旁白來源")
+        if any(not p.is_file() or p.is_symlink() or p.stat().st_size>45*1024**2 for p in args.asset):
+            parser.error("素材無效")
+        if sum(p.stat().st_size for p in args.asset)>150*1024**2:
+            parser.error("總容量過大")
+        if args.audio and (not args.audio.is_file() or args.audio.is_symlink() or args.audio.stat().st_size>25*1024**2):
+            parser.error("旁白無效")
+        job=new_job(args.prompt,approved=True,assets=[(p.name,p.read_bytes()) for p in args.asset],
+                    voice=(args.audio.name,args.audio.read_bytes()) if args.audio else None,
+                    profile=args.profile,script=args.script)
+    else:
+        job=new_job(args.demo,demo=True) if args.demo else JOBS/args.job
     print(job.name,flush=True)
     print(execute(job),flush=True)
