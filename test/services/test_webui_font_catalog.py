@@ -114,6 +114,16 @@ def test_duplicate_and_invalid_labels(tmp_path, monkeypatch):
     assert labels["bad.ttf"] == "bad.ttf"
 
 
+def test_font_metadata_under_unicode_directory(tmp_path):
+    from webui.features.subtitle.font_catalog import font_choices
+
+    target = tmp_path / "字幕字型" / "示例.ttf"
+    _copy_font(target, "Bold")
+    ids, labels = font_choices(str(target.parent), [target.name], "en")
+    assert ids == [target.name]
+    assert labels[target.name] == "Charm · Bold"
+
+
 def test_real_font_metadata_and_cache_refresh(tmp_path):
     from webui.features.subtitle import font_catalog
 

@@ -20,11 +20,31 @@ def advanced(base,script,history):
         library=Path(base)/"enterprise-assets"
         finished=Path(base)/"integrated-renders"
         task=st.file_uploader("匯入 ChatGPT 影片任務（JSON）",type=["json"],key="full_task")
-        if task and st.button("套用任務"):
+        from chatgpt_v4_library import recoverable
+        from chatgpt_v4_templates import TEMPLATES
+        pasted=st.text_area("或貼上 ChatGPT 任務 JSON",max_chars=20000)
+        preset=st.selectbox("翔越宣傳模板",list(TEMPLATES))
+        st.caption(TEMPLATES[preset]["shots"])
+        drafts={name:raw for _,name,raw in recoverable(finished)}
+        draft=st.selectbox("復原未完成任務（請重新選擇素材、聲音及確認權利）",list(drafts),index=None)
+        apply_template=st.button("載入模板文案")
+        restore=st.button("復原文案與字幕設定",disabled=not draft)
+        if st.button("套用任務",disabled=not(task or pasted)) or apply_template or restore:
             try:
-                if task.size>20000:
-                    raise ValueError("任務檔過大")
-                fields=validate_request(json.loads(task.getvalue().decode("utf-8-sig")))
+                if apply_template:
+                    data=TEMPLATES[preset]["task"]
+                elif restore:
+                    data=json.loads(drafts[draft])
+                else:
+                    if task and pasted:
+                        raise ValueError("請只使用上傳或貼上其中一種方式")
+                    if task and task.size>20000:
+                        raise ValueError("任務檔過大")
+                    data=json.loads(task.getvalue().decode("utf-8-sig") if task else pasted)
+                fields=validate_request(data)
+                st.session_state.pop("full_output",None)
+                st.session_state["full_library"]=[]
+                from chatgpt_v4_caption_style import settings
                 for key in ("topic","aspect","script"):
                     value=fields[key]
                     st.session_state["full_"+key]=value
@@ -32,7 +52,7 @@ def advanced(base,script,history):
                     st.session_state["full_encoder_mode"]=fields["encoder_mode"]
                 aliases={"text_color":"color","highlight_color":"highlight","position":"pos",
                          "background":"bg","background_opacity":"opacity","animation":"anim","keywords":"keys"}
-                for key,value in (fields.get("caption_style") or {}).items():
+                for key,value in settings(fields.get("caption_style")).items():
                     st.session_state["full_caption_"+aliases.get(key,key)]=",".join(value) if key=="keywords" else value
                 st.session_state["full_ok"]=False
             except ValueError as exc:
@@ -41,6 +61,14 @@ def advanced(base,script,history):
         topic_full=st.selectbox("完整影片主題",list(TOPICS),key="full_topic")
         script_full=st.text_area("完整影片文案",value=script or "",max_chars=500,key="full_script")
         full_assets=st.file_uploader("已獲授權的實際照片／影片（1–8份）",type=["jpg","jpeg","png","webp","mp4","mov","avi","mkv"],accept_multiple_files=True,key="full_assets")
+        if st.button("確認已獲授權並單獨匯入素材庫",disabled=not full_assets):
+            try:
+                if len(full_assets)>8 or sum(x.size for x in full_assets)>MAX_BYTES:
+                    raise ValueError("最多八份，合計 150 MiB")
+                save_assets(library,[(x.name,x.getvalue()) for x in full_assets],EXTS)
+                st.success("素材已儲存，製作時同一檔案只需選一次")
+            except (OSError,ValueError) as exc:
+                st.error(str(exc))
         files=library_files(library,EXTS,45*1024*1024)
         selected=st.multiselect("翔越企業素材庫",list(files),max_selections=8,key="full_library")
         st.caption(str(library))
@@ -49,7 +77,7 @@ def advanced(base,script,history):
         voice_mode=st.radio("旁白來源",["本人錄音","GPT-SoVITS 私人聲音參考"],key="full_voice_mode")
         voice_file=None;identity=None
         if voice_mode=="本人錄音":
-            voice_file=st.file_uploader("本人旁白音檔（1–56秒）",type=["wav","mp3","m4a","aac","flac","ogg"],key="full_voice")
+            voice_file=st.audio_input("直接錄製本人旁白",key="full_mic") or st.file_uploader("本人旁白音檔（1–56秒）",type=["wav","mp3","m4a","aac","flac","ogg"],key="full_voice")
         else:
             own=profiles(base)
             if own:
@@ -82,6 +110,7 @@ def advanced(base,script,history):
         bench=st.checkbox("額外比較 CPU / GPU 完整剪輯編碼耗時（會多做一次渲染）",key="full_bench")
         ok=st.checkbox("確認素材、旁白均有使用權；允許本機模型自動篩選與合成",key="full_ok")
         if st.button("一鍵生成完整企業影片",disabled=not(ok and script_full.strip() and (full_assets or selected) and (voice_file or identity))):
+            st.session_state.pop("full_output",None)
             try:
                 if sum(x.size for x in full_assets)+sum(files[k].stat().st_size for k in selected)>MAX_BYTES or len(full_assets)+len(selected)>8 or (voice_file and voice_file.size>25*1024*1024): raise ValueError("素材或旁白超過容量限制")
                 HISTORY.mkdir(parents=True,exist_ok=True)
@@ -110,7 +139,12 @@ def advanced(base,script,history):
         choice=st.selectbox("選擇已完成影片",list(movies),index=None,placeholder="依製作日期選擇")
         if choice:
             st.video(str(movies[choice]))
-            st.code(str(movies[choice]))
+            movie=movies[choice]
+            st.code(str(movie))
+            st.download_button("另存成品",movie.read_bytes(),movie.parent.name+".mp4","video/mp4")
+            sub=movie.with_name("narration.srt")
+            if sub.is_file() and sub.resolve()==sub and sub.stat().st_size<1000000:
+                st.download_button("另存字幕",sub.read_bytes(),movie.parent.name+".srt","application/x-subrip")
     st.divider()
     st.subheader("免費備援素材｜Wikimedia Commons")
     st.caption("不需金鑰；目前支援照片。搜尋詞會傳送公開服務。個別授權、署名及修改條件需自行確認。")
@@ -199,7 +233,7 @@ def advanced(base,script,history):
     st.caption("只建立本人聲音參考設定，不代表完成模型訓練。需另行啟動可信本機 GPT-SoVITS v2 API（127.0.0.1:9880）。")
     name=st.text_input("語音設定名稱",max_chars=40)
     transcript=st.text_area("參考錄音逐字稿",max_chars=300)
-    ref=st.file_uploader("3–10 秒本人清晰錄音",type=["wav","mp3","m4a","aac","flac","ogg"],key="voice_reference")
+    ref=st.audio_input("錄製聲音參考（3–10 秒）",key="reference_mic") or st.file_uploader("3–10 秒本人清晰錄音",type=["wav","mp3","m4a","aac","flac","ogg"],key="voice_reference")
     consent=st.checkbox("我是該聲音本人或已獲明確授權",key="voice_profile_consent")
     if st.button("建立私人聲音設定",disabled=not(ref and consent)):
         try:

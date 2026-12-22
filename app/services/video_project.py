@@ -25,7 +25,7 @@ from uuid import uuid4
 PREPARED_FORMATS = "mov,matroska,avi,mpegts,mpegvideo,ogg,flv,wav,mp3,flac,aac"
 AUDIO_SAMPLE_RATE = 48_000
 SCHEMA_VERSION = 1
-RENDERER_VERSION = "local-ffmpeg-v3"
+RENDERER_VERSION = "local-ffmpeg-v4"
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 
@@ -753,7 +753,7 @@ class VideoProject:
                 display_aspect = "if(gt(sar,0),dar,a)"
                 vf = (
                     f"scale=w='max({width},2*ceil({height}*{display_aspect}/2))':"
-                    f"h='max({height},2*ceil({width}/{display_aspect}/2))',"
+                    f"h='max({height},2*ceil({width}/{display_aspect}/2))':in_h_chr_pos=128:out_h_chr_pos=128,"
                     f"crop={width}:{height},setsar=1,fps={settings.fps}"
                 )
                 self._run(

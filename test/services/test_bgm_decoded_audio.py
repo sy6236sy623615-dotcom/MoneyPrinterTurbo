@@ -124,7 +124,7 @@ def test_streamed_output_of_a_real_process_is_scanned_without_buffering():
         "sys.stdout.write('#format: frame checksums\\n')\n"
         "for _ in range(200_000):\n"
         "    sys.stdout.write('0, 0, 0, 1600, 3200, 0x00000000\\n')\n"
-        "sys.stderr.write('warning\\n')\n"
+        "sys.stderr.buffer.write(b'warning\\n')\n"
     )
     returncode, saw_packet, stderr_head = bgm._decode_first_audio_stream(
         [sys.executable, "-c", script], 30

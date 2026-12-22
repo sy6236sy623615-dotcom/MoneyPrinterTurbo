@@ -36,7 +36,13 @@ def _clean(value):
 def _font_metadata(path, mtime_ns, size, ctime_ns):
     # The stat fields are part of the cache key, not font metadata. Face 0
     # matches Pillow/MoviePy's default for TTC files.
-    face = freetype.Face(path, index=0)
+    # FreeType's narrow Windows file API may reject a Unicode path. Python
+    # opens it with the wide API and Face reads the stream into memory.
+    if os.name == "nt" and not path.isascii():
+        with open(path, "rb") as stream:
+            face = freetype.Face(stream, index=0)
+    else:
+        face = freetype.Face(path, index=0)
     records = []
     for index in range(face.sfnt_name_count):
         try:

@@ -17,7 +17,7 @@ from chatgpt_v4_scene_render import render_scenes
 from chatgpt_v4_intro import animate_intro
 from chatgpt_v4_voice_profile import synthesize
 
-TOPICS={"防火捲門":"fire","防水閘門":"flood","建築防護":"technology"}
+TOPICS={"防火捲門":"fire","防水閘門":"flood","建築防護":"technology","企業形象":"technology","工程實績":"technology"}
 
 def timed_plan(rows,duration):
     """Use actual ASR segments, not guessed speech lengths. Group to <=6 content shots."""
@@ -104,7 +104,11 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
     start=time.monotonic()
     job=Path(root or BASE/"integrated-renders")/uuid4().hex;job.mkdir(parents=True)
     report={"status":"running","scope":"local integrated render; manual review of identity, speech and visual quality required","steps":{}}
-    def save(): (job/"integrated-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    from chatgpt_v4_library import atomic_json
+    atomic_json(job/"task.json",dict(topic=topic,script=script,aspect=aspect,caption_style=caption,encoder_mode=mode))
+    def save():
+        atomic_json(job/"integrated-report.json",report)
+    save()
     try:
         if profile_id:
             audio,info=synthesize(BASE,profile_id,script,consent=True)

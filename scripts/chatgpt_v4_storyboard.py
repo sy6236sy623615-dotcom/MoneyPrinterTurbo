@@ -103,7 +103,7 @@ def frame_images(path):
     return results
 
 def visual_review(path,model,topic):
-    if topic not in ("防火捲門","防水閘門","建築防護"): raise ValueError("未知主題")
+    if topic not in ("防火捲門","防水閘門","建築防護","企業形象","工程實績"): raise ValueError("未知主題")
     images=frame_images(path)
     prompt=f"檢查提供的影片影格是否適合「{topic}」主題。不要依文字標籤猜測，不判定認證或品牌。分數0至100只是視覺相關性：0完全無關，50一般背景，80以上清楚呈現相關產品。若土方開挖、採礦或不相關則低分。只輸出 JSON {{\"score\":整數,\"description\":\"繁體中文短句\",\"uncertain\":布林值}}。"
     # Evaluate each sampled frame independently (single-image models compatible).

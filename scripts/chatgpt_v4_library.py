@@ -43,3 +43,40 @@ def completed(folder):
                 yield datetime.fromtimestamp(report.stat().st_mtime),movie
         except (OSError,ValueError):
             continue
+
+
+def atomic_json(path, data):
+    from tempfile import NamedTemporaryFile
+
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+    try:
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf8")
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def recoverable(folder):
+    """Only local drafts, never follow redirected job folders or load media."""
+    if not folder.is_dir() or folder.resolve() != folder.absolute():
+        return
+    found = []
+    for job in folder.iterdir():
+        try:
+            if not job.is_dir() or job.resolve() != job:
+                continue
+            draft = job / "task.json"
+            report = job / "integrated-report.json"
+            if draft.resolve() != draft or report.resolve() != report or not 0 < draft.stat().st_size <= 20000:
+                continue
+            if report.exists():
+                if report.stat().st_size > 2000000:
+                    continue
+                record = json.loads(report.read_text(encoding="utf8"))
+                if not isinstance(record, dict) or record.get("status") not in ("running", "failed"):
+                    continue
+            found.append((draft.stat().st_mtime, job.name, draft.read_text(encoding="utf8")))
+        except (OSError, ValueError, RuntimeError):
+            continue
+    yield from sorted(found, reverse=True)

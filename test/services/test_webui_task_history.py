@@ -1,4 +1,6 @@
 import json
+import stat
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -197,7 +199,19 @@ def test_history_scan_skips_non_object_script_payload(tmp_path, payload, monkeyp
 
 def test_find_final_task_video_ignores_directories_and_broken_links(tmp_path):
     (tmp_path / "final-1.mp4").mkdir()
-    (tmp_path / "final-2.mp4").symlink_to(tmp_path / "missing.mp4")
+    link = tmp_path / "final-2.mp4"
+    try:
+        link.symlink_to(tmp_path / "missing.mp4")
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        # A dangling NTFS junction needs no SeCreateSymbolicLinkPrivilege.
+        subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", "final-2.mp4", "missing.mp4"],
+            cwd=tmp_path, check=True, capture_output=True,
+        )
+        assert link.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    assert not link.exists()
     assert find_final_task_video(tmp_path.name, root=tmp_path.parent) == ""
     (tmp_path / "final-3.mp4").touch()
     assert find_final_task_video(tmp_path.name, root=tmp_path.parent) == str(tmp_path / "final-3.mp4")
