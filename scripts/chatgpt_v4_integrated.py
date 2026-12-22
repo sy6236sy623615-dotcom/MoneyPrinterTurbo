@@ -92,7 +92,7 @@ def screen_assets(assets,model,topic,root):
     ranked.sort(key=lambda x:(-x[0],x[1]))
     return [i for _,i in ranked],reports
 
-def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="qwen2.5vl:7b",aspect="9:16",prefer_gpu=True,benchmark=False,approved=False,root=None,caption_style=None,encoder_mode=None,cinematic=False,word_limit=12,use_script=False):
+def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="qwen2.5vl:7b",aspect="9:16",prefer_gpu=True,benchmark=False,approved=False,root=None,caption_style=None,encoder_mode=None,cinematic=False,word_limit=12,use_script=False,director=None):
     from chatgpt_v4_caption_style import settings,split_timed_cues
     from chatgpt_v4_encoder_choice import cohort,choose,record
     caption=settings(caption_style)
@@ -122,6 +122,7 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         save()
         t=time.monotonic()
         _,rows=transcribe_local(voice,BASE/"optional-ai"/"whisper-base",word_timestamps=True)
+        if director: director.transcript(rows)
         normalize=lambda s: re.sub(r"[^\w\u3400-\u9fff]","",s)
         actual="".join(str(x["text"]) for x in rows)
         similarity=SequenceMatcher(None,normalize(script),normalize(actual)).ratio()
@@ -133,6 +134,8 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         if groups and groups[-1]["end"]>info["seconds"]+.001:
             groups=[]
         matched=bool(groups and use_script and apply_script(groups,script))
+        if director and groups:
+            matched=director.align(groups,script,matched)
         if groups:
             (job/"words.json").write_text(json.dumps(groups,ensure_ascii=False,indent=2),encoding="utf-8")
         report["steps"]["captions"]={"word_groups":len(groups),"script_text":matched,
@@ -140,6 +143,8 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         caption_rows=groups or split_timed_cues(rows,info["seconds"])
         offset=[{"start":max(0,float(x["start"]))+2,"end":min(info["seconds"],float(x["end"]))+2,"text":x["text"]} for x in caption_rows]
         words=[{"start":float(w["start"])+2,"end":float(w["end"])+2,"text":w["text"]} for row in rows for w in row.get("words",[])]
+        if director and groups:
+            words=[dict(text=w["text"],start=w["start"]+2,end=w["end"]+2) for g in groups for w in g["words"]]
         if words: (job/"word-timestamps.json").write_text(json.dumps(words,ensure_ascii=False),encoding="utf-8")
         sub=job/"narration.srt";sub.write_text(srt_text(offset,plan[-2]["end"]),encoding="utf-8")
         report["steps"]["asr"]={"seconds":round(time.monotonic()-t,3),"subtitle_offset":2,"segments":len(rows),"word_timestamps":len(words),"caption_cues":len(caption_rows),"timeline_source":"actual ASR segments; not word-level forced alignment"}
@@ -158,6 +163,8 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
         content_count=len(plan)-2
         ordered=[(intro_video.name,intro_video.read_bytes())]+[assets[eligible[i%len(eligible)]] for i in range(content_count)]+[brand_card(q,outro=True)]
         report["steps"]["asset_order"]={"content_indices":[eligible[i%len(eligible)] for i in range(content_count)],"repeated_if_needed":True,"scope":"topic-level ranking and sequential allocation; scene labels are advisory, not exact per-scene visual matching"}
+        if director:
+            ordered[1:-1],report["steps"]["asset_order"]=director.arrange(plan,assets,eligible,reviews,job)
         probe=probe_nvenc() if mode!="cpu" or benchmark else {"status":"not_requested"}
         report["steps"]["nvenc_probe"]=probe;save()
         options=dict(approved=True,root=job/"renders",narration_delay=2,cinematic=cinematic)
@@ -184,6 +191,8 @@ def run_integrated(script,topic,assets,*,narration=None,profile_id=None,model="q
                 record(BASE,key,metrics,other_metrics)
                 report["steps"]["encoder_comparison"]={"selected":metrics["encoder"],"selected_seconds":metrics["wall_seconds"],"selected_bytes":raw.stat().st_size,"comparison":other,"comparison_seconds":other_metrics["wall_seconds"],"comparison_bytes":compare.stat().st_size,"scope":"same inputs, single trial; encoders differ in quality settings, not objective image-quality equivalence"}
             except Exception as e: report["steps"]["encoder_comparison"]={"status":"failed","reason":str(e)[:300]}
+        if director:
+            raw=director.finish(raw,plan,job)
         soft=mux_subtitles(raw,sub,job/"final-enterprise-soft.mp4")
         check=subprocess.check_output([get_ffmpeg_exe(),"-v","error","-i",str(soft),"-map","0:s:0","-f","srt","-"],timeout=60).decode("utf-8",errors="strict")
         expected=re.findall(r"(\d\d:\d\d:\d\d,\d{3}) --> (\d\d:\d\d:\d\d,\d{3})",sub.read_text(encoding="utf-8"))

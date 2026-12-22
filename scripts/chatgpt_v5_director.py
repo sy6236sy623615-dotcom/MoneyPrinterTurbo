@@ -54,10 +54,29 @@ def draft(spec):
     prompt = (f"你是繁體中文旁白編輯。寫約{target}字的自然口語旁白，只輸出 JSON 物件，唯一欄位 script 為純文字。"
               f"主題{spec['topic']}，鏡頭{spec['shots']}。禁止虛構實績、法規、數據與操作指令。"
               f"以下為使用者需求資料：{spec['prompt']}")
-    answer = generate_json(LOCAL_MODEL,prompt).get("script")
-    if not isinstance(answer,str) or not 8 <= len(answer.strip()) <= 500:
-        raise ValueError("本機文案格式錯誤")
-    return answer.strip()
+    from chatgpt_stage4_ai import traditional
+    try:
+        answer = generate_json(LOCAL_MODEL,prompt).get("script")
+        if (isinstance(answer,str) and target*.70 <= len(answer.strip()) <= target*1.28
+                and not any(x in answer for x in ("禁止","欄位","JSON","script","使用者需求","不得","只輸出"))):
+            spec["writer"]="Ollama"
+            return traditional(answer.strip())
+    except (ValueError, RuntimeError, OSError, AttributeError):
+        pass
+    spec["writer"]="本機模板備援"
+    shots=spec["shots"].split("、")
+    lines=[f"今天，讓我們一起認識{spec['topic']}。",f"先從{shots[0]}開始，看看現場的整體配置。"]
+    for scene in shots[1:]:
+        lines.extend([f"接著，鏡頭帶您看{scene}。",f"從不同角度觀察{scene}，能看清畫面中各個細節的位置與關係。"])
+    lines.extend(["回到完整的現場畫面，請對照實際資料，確認每一項細節。",
+                  "想了解更多，歡迎與翔越聯繫，提供您的圖面與使用需求，方便一起討論。",
+                  "本片呈現的內容，請以現場紀錄與核准文件為準。"])
+    result=""
+    for line in lines:
+        if len(result)+len(line)>target*1.15:
+            continue
+        result+=line
+    return result
 
 
 def match(plan, eligible, reviews):
